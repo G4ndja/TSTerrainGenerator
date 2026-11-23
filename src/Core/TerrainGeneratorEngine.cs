@@ -61,7 +61,7 @@ namespace TSTerrainGenerator.Core
             Width2x2 = width2x2;
             Depth2x2 = depth2x2;
             Cells = new TerrainCell2x2[width2x2, depth2x2];
-            PlacedTiles = new List<PlacedTile2x2>(width2x2 * depth2x2);
+            PlacedTiles = new List<PlacedTile2x2>(width2x2 * depth2x2 * 2);
             BiomeCellCounts = new Dictionary<BiomeId, int>();
         }
 
@@ -94,22 +94,16 @@ namespace TSTerrainGenerator.Core
                     if (mode == PreviewRenderMode.BiomeMask)
                     {
                         if (cell.IsWater)
-                        {
                             pixels[idx] = BiomeCatalog.WaterTile2x2.PreviewColor;
-                        }
                         else
-                        {
                             pixels[idx] = BiomeCatalog.GetBiome(cell.ResolvedBiome).AccentColor;
-                        }
                         continue;
                     }
 
-                    // Default: BiomeAndRelief with directional hillshading and contour lines
                     RgbColor baseCol = cell.TopTile != null
                         ? cell.TopTile.PreviewColor
                         : BiomeCatalog.GetBiome(cell.ResolvedBiome).AccentColor;
 
-                    // Compute discrete gradient from neighboring 2x2 cells for realistic hillshade
                     int hL = Cells[Math.Max(0, gx - 1), gz].ElevationStep;
                     int hR = Cells[Math.Min(Width2x2 - 1, gx + 1), gz].ElevationStep;
                     int hD = Cells[gx, Math.Max(0, gz - 1)].ElevationStep;
@@ -118,7 +112,6 @@ namespace TSTerrainGenerator.Core
                     float dx = (hR - hL) * 0.5f;
                     float dz = (hU - hD) * 0.5f;
 
-                    // Sun from North-West (-X, +Z)
                     float shade = 1.0f + (-dx * 0.11f + dz * 0.11f);
                     float elevBoost = ((cell.ElevationStep - MinElevationStep) / (float)stepSpan - 0.4f) * 0.18f;
                     float finalFactor = PerlinNoise2D.Clamp(shade + elevBoost, 0.58f, 1.32f);
@@ -151,7 +144,6 @@ namespace TSTerrainGenerator.Core
             int d = settings.GridDepth2x2;
             var result = new TerrainGenerationResult(settings, w, d);
 
-            // Distinct Perlin generators seeded deterministically from the main seed
             var elevationNoise = new PerlinNoise2D(settings.Seed);
             var ridgeDetailNoise = new PerlinNoise2D(settings.Seed ^ 0x2C1B3C6D);
             var biomePrimaryNoise = new PerlinNoise2D(settings.Seed ^ 0x5851F42D);
@@ -194,7 +186,6 @@ namespace TSTerrainGenerator.Core
                         ? step / (float)settings.MaxElevationSteps
                         : 0f;
 
-                    // Evaluate biome & blending
                     BiomeId resolvedBiome = ResolveBiomeForCell(
                         settings,
                         biomePrimaryNoise,
@@ -208,7 +199,6 @@ namespace TSTerrainGenerator.Core
                         out float temp01,
                         out float moist01);
 
-                    // Select 2x2 surface tile within the resolved biome
                     SurfaceTile2x2Def topTile;
                     if (isWater)
                     {
@@ -261,8 +251,12 @@ namespace TSTerrainGenerator.Core
             result.MinElevationStep = minStep == int.MaxValue ? 0 : minStep;
             result.MaxElevationStep = maxStep == int.MinValue ? 0 : maxStep;
 
-            // Pass 2: Build 2x2 tile placement list (top surface + optional cliff-gap fill layers)
+            // Pass 2: Build 2x2 tile placement list with full 1-slab transition under-support.
+            // Because TaleSpire 2x2 floor tiles have beveled edges, any height transition of >= 1 slab
+            // leaves a visible slit unless at least 1 supporting slab is placed underneath the higher tile
+            // at the lower neighbor's elevation level (and across all 8 orthogonal + diagonal neighbors).
             var uniqueGuids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int extraOverlap = Math.Max(0, settings.UnderSlabOverlapLayers - 1);
 
             for (int gz = 0; gz < d; gz++)
             {
@@ -275,20 +269,42 @@ namespace TSTerrainGenerator.Core
                     if (settings.FillVerticalGaps && !cell.IsWater && topStep > 0)
                     {
                         int minNeighborStep = topStep;
-                        if (gx > 0)
-                            minNeighborStep = Math.Min(minNeighborStep, result.Cells[gx - 1, gz].ElevationStep);
-                        if (gx + 1 < w)
-                            minNeighborStep = Math.Min(minNeighborStep, result.Cells[gx + 1, gz].ElevationStep);
-                        if (gz > 0)
-                            minNeighborStep = Math.Min(minNeighborStep, result.Cells[gx, gz - 1].ElevationStep);
-                        if (gz + 1 < d)
-                            minNeighborStep = Math.Min(minNeighborStep, result.Cells[gx, gz + 1].ElevationStep);
 
-                        // If there is a vertical gap > 1 layer between this column and an adjacent column,
-                        // stack supporting 2x2 tiles down to (minNeighborStep + 1), capped by MaxColumnStackCap.
-                        if (topStep - minNeighborStep > 1)
+                        // Check all 8 neighbors (4 orthogonal + 4 diagonal) so neither edge nor corner transitions leave holes
+                        for (int dz = -1; dz <= 1; dz++)
                         {
-                            int desiredBottom = minNeighborStep + 1;
+                            int nz = gz + dz;
+                            if (nz < 0 || nz >= d)
+                                continue;
+
+                            for (int dx = -1; dx <= 1; dx++)
+                            {
+                                if (dx == 0 && dz == 0)
+                                    continue;
+
+                                int nx = gx + dx;
+                                if (nx < 0 || nx >= w)
+                                    continue;
+
+                                ref TerrainCell2x2 nb = ref result.Cells[nx, nz];
+                                int nbEffectiveStep = nb.ElevationStep;
+
+                                // If a land cell borders a water cell, extend 1 step below the water surface
+                                // so the shoreline bank is sealed underneath the water tile edge.
+                                if (nb.IsWater && nbEffectiveStep > 0)
+                                    nbEffectiveStep = nbEffectiveStep - 1;
+
+                                if (nbEffectiveStep < minNeighborStep)
+                                    minNeighborStep = nbEffectiveStep;
+                            }
+                        }
+
+                        // Whenever this cell is higher than ANY neighbor by >= 1 slab (topStep > minNeighborStep),
+                        // place supporting slabs down to minNeighborStep (or minNeighborStep - extraOverlap),
+                        // so a 1-slab transition at step S always gets a supporting slab at step S-1!
+                        if (topStep > minNeighborStep)
+                        {
+                            int desiredBottom = Math.Max(0, minNeighborStep - extraOverlap);
                             int maxAllowedDrop = Math.Max(1, settings.MaxColumnStackCap - 1);
                             bottomStep = Math.Max(desiredBottom, topStep - maxAllowedDrop);
                         }
@@ -350,7 +366,6 @@ namespace TSTerrainGenerator.Core
             switch (settings.Profile)
             {
                 case ReliefProfile.Plains:
-                    // Gentle rolling plains centered in lower-mid range
                     h = PerlinNoise2D.SmoothStep(0.15f, 0.85f, baseFbm);
                     break;
 
@@ -377,7 +392,6 @@ namespace TSTerrainGenerator.Core
 
                 case ReliefProfile.ValleyCanyon:
                 {
-                    // Winding valley axis along X/Z warped by low-frequency Perlin noise
                     float centerOffset = elevationNoise.Sample(gx / Math.Max(4f, settings.NoiseScale), gz / Math.Max(4f, settings.NoiseScale)) * 0.22f;
                     float distFromAxis = Math.Abs((nx - 0.5f) + centerOffset) * 2.0f;
                     float valleyEnvelope = PerlinNoise2D.SmoothStep(0.12f, 0.88f, PerlinNoise2D.Clamp01(distFromAxis));
@@ -396,12 +410,10 @@ namespace TSTerrainGenerator.Core
                 }
             }
 
-            // Apply redistribution exponent (ElevationCurvePower)
             h = PerlinNoise2D.Clamp01(h);
             if (Math.Abs(settings.ElevationCurvePower - 1.0f) > 0.01f)
                 h = (float)Math.Pow(h, settings.ElevationCurvePower);
 
-            // Apply optional terracing quantization
             int terraces = settings.TerraceSteps;
             if (settings.Profile == ReliefProfile.TerracedPlateau && terraces <= 1)
                 terraces = 4;
@@ -411,7 +423,6 @@ namespace TSTerrainGenerator.Core
                 float scaled = h * terraces;
                 float floor = (float)Math.Floor(scaled);
                 float frac = scaled - floor;
-                // Crisp terrace shelf with smooth lip
                 float shelf = floor + PerlinNoise2D.SmoothStep(0.65f, 0.95f, frac);
                 h = PerlinNoise2D.Clamp01(shelf / terraces);
             }
@@ -469,7 +480,6 @@ namespace TSTerrainGenerator.Core
                     out secondaryBlendWeight);
             }
 
-            // Dual-biome blending modes: compute raw blend driver field in [0, 1]
             float rawField01;
             switch (settings.BlendMode)
             {
@@ -479,7 +489,6 @@ namespace TSTerrainGenerator.Core
 
                 case BiomeBlendMode.DualElevation:
                 {
-                    // Elevation-driven transition warped slightly by Perlin noise for natural treeline/snowline
                     float jitter = (temperature01 - 0.5f) * 0.22f;
                     rawField01 = PerlinNoise2D.Clamp01(elevationNorm01 + jitter);
                     break;
@@ -492,7 +501,6 @@ namespace TSTerrainGenerator.Core
                     float sin = (float)Math.Sin(rad);
                     float cx = nx - 0.5f;
                     float cz = nz - 0.5f;
-                    // Project onto direction vector and normalize from [-0.707, 0.707] to [0, 1]
                     float proj = (cx * cos + cz * sin) + 0.5f;
                     float warp = (temperature01 - 0.5f) * 0.34f;
                     rawField01 = PerlinNoise2D.Clamp01(proj + warp);
@@ -514,7 +522,6 @@ namespace TSTerrainGenerator.Core
                     break;
             }
 
-            // Map rawField01 and BiomeMixBalance (0 = 100% Primary, 1 = 100% Secondary) into secondary blend weight [0, 1]
             float mix = PerlinNoise2D.Clamp01(settings.BiomeMixBalance);
             if (mix <= 0.001f)
             {
@@ -527,15 +534,11 @@ namespace TSTerrainGenerator.Core
                 return settings.SecondaryBiome;
             }
 
-            // Threshold shifts from 1.0 (when mix=0) to 0.0 (when mix=1)
             float threshold = 1.0f - mix;
-            // Transition band half-width controlled by BiomeTransitionSharpness (0 = wide 0.35 feather, 1 = razor sharp 0.01)
             float halfBand = Math.Max(0.008f, (1.0f - settings.BiomeTransitionSharpness) * 0.36f);
 
             secondaryBlendWeight = PerlinNoise2D.SmoothStep(threshold - halfBand, threshold + halfBand, rawField01);
 
-            // In the transition zone (0 < secondaryBlendWeight < 1), use a high-frequency Perlin + spatial hash dither
-            // so 2x2 tiles from both biomes organically interleave across the border!
             if (secondaryBlendWeight <= 0.001f)
                 return settings.PrimaryBiome;
             if (secondaryBlendWeight >= 0.999f)
@@ -559,7 +562,6 @@ namespace TSTerrainGenerator.Core
             float moisture01,
             out float runnerUpWeight)
         {
-            // Higher elevations cool down the local temperature (lapse rate)
             float effectiveTemp = PerlinNoise2D.Clamp01(temperature01 - elevationNorm01 * 0.28f);
             float effectiveMoist = moisture01;
 
@@ -602,7 +604,6 @@ namespace TSTerrainGenerator.Core
                 return bestBiome;
             }
 
-            // Soft border dithering when two climate biomes have nearly identical scores
             float scoreDiff = Math.Max(0f, bestScore - secondScore);
             float featherWidth = Math.Max(0.005f, (1f - settings.BiomeTransitionSharpness) * 0.12f);
             if (scoreDiff >= featherWidth)
@@ -611,7 +612,6 @@ namespace TSTerrainGenerator.Core
                 return bestBiome;
             }
 
-            // At exact boundary (scoreDiff == 0), runnerUpWeight is 0.5
             runnerUpWeight = 0.5f * (1f - scoreDiff / featherWidth);
             float dither = PerlinNoise2D.Hash01(settings.Seed, gx, gz, 131);
             return dither < runnerUpWeight ? secondBiome : bestBiome;

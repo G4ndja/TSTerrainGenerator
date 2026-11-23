@@ -30,11 +30,14 @@ namespace TSTerrainGenerator.Core
     }
 
     /// <summary>
-    /// Complete configuration for 2x2 Perlin-noise procedural terrain generation.
+    /// Complete configuration for 2x2 Perlin-noise procedural terrain generation (up to 128x128 2x2 cells = 256x256 1x1 tiles).
     /// </summary>
     [Serializable]
     public sealed class TerrainGenSettings
     {
+        public const int MinGridSize2x2 = 4;
+        public const int MaxGridSize2x2 = 128; // 128x128 2x2 tiles = 256x256 standard 1x1 tiles
+
         // Default Multi-Biome mask: Grassland, Jungle, Desert, Snow, Swamp, RockyHighlands
         public const uint DefaultMultiBiomeMask =
             (1u << (int)BiomeId.Grassland) |
@@ -45,13 +48,13 @@ namespace TSTerrainGenerator.Core
             (1u << (int)BiomeId.RockyHighlands);
 
         // Grid dimensions in 2x2 tiles (each 2x2 tile is 2.0 x 2.0 TaleSpire units)
-        public int GridWidth2x2 = 24;
-        public int GridDepth2x2 = 24;
+        public int GridWidth2x2 = 32;
+        public int GridDepth2x2 = 32;
         public int Seed = 1337;
 
         // Relief & Perlin Noise parameters
         public ReliefProfile Profile = ReliefProfile.RollingHills;
-        public float NoiseScale = 16f;
+        public float NoiseScale = 20f;
         public int Octaves = 4;
         public float Persistence = 0.50f;
         public float Lacunarity = 2.00f;
@@ -61,8 +64,11 @@ namespace TSTerrainGenerator.Core
         public int MaxElevationSteps = 10;
         public float ElevationCurvePower = 1.15f;
         public int TerraceSteps = 0;
+
+        // Gap sealing: places supporting 2x2 slabs underneath any cell where elevation transitions by >= 1 slab
         public bool FillVerticalGaps = true;
-        public int MaxColumnStackCap = 6;
+        public int UnderSlabOverlapLayers = 1;
+        public int MaxColumnStackCap = 12;
 
         // Water level in lowlands
         public bool EnableWaterLevel = false;
@@ -75,7 +81,7 @@ namespace TSTerrainGenerator.Core
         public BiomeBlendMode BlendMode = BiomeBlendMode.DualPerlinPatches;
         public BiomeId PrimaryBiome = BiomeId.Grassland;
         public BiomeId SecondaryBiome = BiomeId.RockyHighlands;
-        public float BiomeNoiseScale = 14f;
+        public float BiomeNoiseScale = 18f;
         public float BiomeMixBalance = 0.42f;
         public float BiomeTransitionSharpness = 0.35f;
         public float GradientAngleDegrees = 45f;
@@ -94,10 +100,10 @@ namespace TSTerrainGenerator.Core
 
         public void ClampAndValidate()
         {
-            GridWidth2x2 = Math.Clamp(GridWidth2x2, 4, 64);
-            GridDepth2x2 = Math.Clamp(GridDepth2x2, 4, 64);
+            GridWidth2x2 = Math.Clamp(GridWidth2x2, MinGridSize2x2, MaxGridSize2x2);
+            GridDepth2x2 = Math.Clamp(GridDepth2x2, MinGridSize2x2, MaxGridSize2x2);
 
-            NoiseScale = PerlinNoise2D.Clamp(NoiseScale, 3f, 80f);
+            NoiseScale = PerlinNoise2D.Clamp(NoiseScale, 3f, 160f);
             Octaves = Math.Clamp(Octaves, 1, 6);
             Persistence = PerlinNoise2D.Clamp(Persistence, 0.15f, 0.85f);
             Lacunarity = PerlinNoise2D.Clamp(Lacunarity, 1.25f, 3.50f);
@@ -106,11 +112,12 @@ namespace TSTerrainGenerator.Core
             MaxElevationSteps = Math.Clamp(MaxElevationSteps, 0, 32);
             ElevationCurvePower = PerlinNoise2D.Clamp(ElevationCurvePower, 0.35f, 3.00f);
             TerraceSteps = Math.Clamp(TerraceSteps, 0, 16);
-            MaxColumnStackCap = Math.Clamp(MaxColumnStackCap, 1, 16);
+            UnderSlabOverlapLayers = Math.Clamp(UnderSlabOverlapLayers, 1, 4);
+            MaxColumnStackCap = Math.Clamp(MaxColumnStackCap, 2, 32);
 
             WaterLevelStep = Math.Clamp(WaterLevelStep, 0, Math.Max(0, MaxElevationSteps));
 
-            BiomeNoiseScale = PerlinNoise2D.Clamp(BiomeNoiseScale, 3f, 80f);
+            BiomeNoiseScale = PerlinNoise2D.Clamp(BiomeNoiseScale, 3f, 160f);
             BiomeMixBalance = PerlinNoise2D.Clamp01(BiomeMixBalance);
             BiomeTransitionSharpness = PerlinNoise2D.Clamp01(BiomeTransitionSharpness);
             GradientAngleDegrees = ((GradientAngleDegrees % 360f) + 360f) % 360f;
@@ -134,7 +141,6 @@ namespace TSTerrainGenerator.Core
             else
             {
                 uint next = MultiBiomeEnabledMask & ~bit;
-                // Keep at least one biome active
                 if (next != 0u)
                     MultiBiomeEnabledMask = next;
             }
@@ -146,7 +152,7 @@ namespace TSTerrainGenerator.Core
             switch (profile)
             {
                 case ReliefProfile.Plains:
-                    NoiseScale = 22f;
+                    NoiseScale = 24f;
                     Octaves = 3;
                     Persistence = 0.42f;
                     Lacunarity = 2.0f;
@@ -157,7 +163,7 @@ namespace TSTerrainGenerator.Core
                     break;
 
                 case ReliefProfile.RollingHills:
-                    NoiseScale = 16f;
+                    NoiseScale = 18f;
                     Octaves = 4;
                     Persistence = 0.50f;
                     Lacunarity = 2.0f;
@@ -168,7 +174,7 @@ namespace TSTerrainGenerator.Core
                     break;
 
                 case ReliefProfile.MountainRidges:
-                    NoiseScale = 18f;
+                    NoiseScale = 22f;
                     Octaves = 5;
                     Persistence = 0.55f;
                     Lacunarity = 2.15f;
@@ -179,7 +185,7 @@ namespace TSTerrainGenerator.Core
                     break;
 
                 case ReliefProfile.TerracedPlateau:
-                    NoiseScale = 20f;
+                    NoiseScale = 22f;
                     Octaves = 3;
                     Persistence = 0.45f;
                     Lacunarity = 2.0f;
@@ -190,7 +196,7 @@ namespace TSTerrainGenerator.Core
                     break;
 
                 case ReliefProfile.ValleyCanyon:
-                    NoiseScale = 16f;
+                    NoiseScale = 20f;
                     Octaves = 4;
                     Persistence = 0.50f;
                     Lacunarity = 2.0f;
@@ -201,7 +207,7 @@ namespace TSTerrainGenerator.Core
                     break;
 
                 case ReliefProfile.Island:
-                    NoiseScale = 15f;
+                    NoiseScale = 18f;
                     Octaves = 4;
                     Persistence = 0.52f;
                     Lacunarity = 2.05f;
@@ -235,11 +241,11 @@ namespace TSTerrainGenerator.Core
             switch (mode)
             {
                 case BiomeBlendMode.SingleBiome: return "Один биом";
-                case BiomeBlendMode.DualPerlinPatches: return "2 биома: Пятна Перлина";
-                case BiomeBlendMode.DualElevation: return "2 биома: По высоте";
-                case BiomeBlendMode.DualGradient: return "2 биома: Градиент / Фронт";
-                case BiomeBlendMode.DualRadial: return "2 биома: Оазис / От центра";
-                case BiomeBlendMode.MultiBiomeClimate: return "Мульти-биом (Климат)";
+                case BiomeBlendMode.DualPerlinPatches: return "2 биома: Пятна";
+                case BiomeBlendMode.DualElevation: return "2 биома: Высота";
+                case BiomeBlendMode.DualGradient: return "2 биома: Фронт";
+                case BiomeBlendMode.DualRadial: return "2 биома: Оазис";
+                case BiomeBlendMode.MultiBiomeClimate: return "Мульти-климат";
                 default: return mode.ToString();
             }
         }

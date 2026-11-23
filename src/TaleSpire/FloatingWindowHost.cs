@@ -16,8 +16,8 @@ namespace TSTerrainGenerator.TaleSpire
     }
 
     /// <summary>
-    /// Hosts the procedural terrain generator as a movable/resizable floating window on TaleSpire's Canvas,
-    /// paired with a native UI_BorderContainer dock button trigger.
+    /// Hosts the procedural terrain generator as a vertical side-panel floating window on TaleSpire's Canvas,
+    /// parked neatly on the side of the screen so the center 3D board remains unobstructed.
     /// </summary>
     public sealed class FloatingWindowHost
     {
@@ -111,12 +111,20 @@ namespace TSTerrainGenerator.TaleSpire
                     rt.anchorMin = new Vector2(0.5f, 0.5f);
                     rt.anchorMax = new Vector2(0.5f, 0.5f);
                     rt.pivot = new Vector2(0.5f, 0.5f);
-                    rt.anchoredPosition = Vector2.zero;
 
                     var parentRect = parentRt.rect;
-                    float initW = parentRect.width > 120f ? Mathf.Min(1020f, parentRect.width * 0.94f) : 1020f;
-                    float initH = parentRect.height > 120f ? Mathf.Min(720f, parentRect.height * 0.92f) : 720f;
+                    float initW = parentRect.width > 120f ? Mathf.Min(440f, parentRect.width * 0.45f) : 440f;
+                    float initH = parentRect.height > 120f ? Mathf.Min(820f, parentRect.height * 0.90f) : 820f;
                     rt.sizeDelta = new Vector2(initW, initH);
+
+                    // Park the vertical panel along the right (or left) side of the screen so the 3D table is open
+                    DockSide side = _dockSideProvider != null ? _dockSideProvider() : DockSide.Right;
+                    float halfCanvasW = parentRect.width > 120f ? parentRect.width * 0.5f : 960f;
+                    float sideMargin = 58f;
+                    float parkedX = side == DockSide.Left
+                        ? (-halfCanvasW + initW * 0.5f + sideMargin)
+                        : (halfCanvasW - initW * 0.5f - sideMargin);
+                    rt.anchoredPosition = new Vector2(parkedX, -10f);
                     rt.localScale = Vector3.one;
 
                     var winCanvas = _windowRoot.AddComponent<Canvas>();
@@ -169,7 +177,7 @@ namespace TSTerrainGenerator.TaleSpire
 
                 _mountedGui = gui;
                 _mountedContainer = targetContainer;
-                _logger?.LogInfo($"Mounted floating terrain generator window + {_dockSideProvider()} dock trigger.");
+                _logger?.LogInfo($"Mounted vertical terrain generator side-panel + {_dockSideProvider()} dock trigger.");
                 return true;
             }
             catch (Exception ex)
@@ -282,20 +290,17 @@ namespace TSTerrainGenerator.TaleSpire
 
                     pixels[idx] = bg;
 
-                    // Sun circle top-right
                     float sdx = x - 44f;
                     float sdy = y - 46f;
                     if (sdx * sdx + sdy * sdy <= 36f)
                         pixels[idx] = gold;
 
-                    // Back mountain peak at (24, 48) down to y=14
                     int backTop = 48 - Mathf.RoundToInt(Mathf.Abs(x - 24f) * 1.45f);
                     if (y >= 14 && y <= backTop)
                     {
                         pixels[idx] = y >= 38 ? snow : mtnBack;
                     }
 
-                    // Front mountain peak at (39, 40) down to y=12
                     int frontTop = 40 - Mathf.RoundToInt(Mathf.Abs(x - 39f) * 1.35f);
                     if (y >= 12 && y <= frontTop)
                     {

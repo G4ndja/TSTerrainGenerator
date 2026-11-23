@@ -25,13 +25,15 @@ namespace TSTerrainGenerator.Core
 
     /// <summary>
     /// Pure C# serializer for TaleSpire's binary V2 Slab format (DataModel.Copied / Pos54Bits10 + GZip).
-    /// Automatically chunks oversized terrains if a single compressed slab ever exceeds TaleSpire's 30 KB limit.
+    /// Supports 2D spatial sector-aligned chunking (up to 32x32 2x2 cells = 64x64 units per chunk)
+    /// so massive 256x256 maps place cleanly across TaleSpire sectors without hitting the 30 KB limit.
     /// </summary>
     public static class SlabV2Builder
     {
         public const int MagicNumber = -774964530; // 0xD1CEBEEF
         public const ushort SlabVersionV2 = 2;
         public const int MaxCompressedSlabBytes = 30720; // TaleSpire's ClientClipboard 30 KB limit
+        public const int SpatialBlockCells2x2 = 32;      // 32x32 2x2 cells = 64x64 world units (half a TaleSpire sector)
         public const int LayoutStructSize = 20;          // 16B ContentGuid + 2B AssetCount + 2B padding
         public const int AssetStructSize = 8;            // 8B Pos54Bits10
 
@@ -54,7 +56,6 @@ namespace TSTerrainGenerator.Core
             int iy = (int)((encoded >> 18) & 0x3FFFFu);
             int iz = (int)((encoded >> 36) & 0x3FFFFu);
 
-            // Sign-extend 18-bit signed integer if bit 17 is set
             if ((ix & 0x20000) != 0) ix |= ~0x3FFFF;
             if ((iy & 0x20000) != 0) iy |= ~0x3FFFF;
             if ((iz & 0x20000) != 0) iz |= ~0x3FFFF;
@@ -66,8 +67,7 @@ namespace TSTerrainGenerator.Core
         }
 
         /// <summary>
-        /// Builds a single V2 Slab payload from a list of placed 2x2 tiles.
-        /// Ensures an anchor tile at relative (0, minY, 0) is listed first so TaleSpire's RoughBoundsInfo.Origin is deterministic.
+        /// Builds a single V2 Slab payload from a list of placed 2x2 tiles (up to 65,535 per layout).
         /// </summary>
         public static BuiltSlabV2Payload BuildSingleSlab(IReadOnlyList<PlacedTile2x2> tiles)
         {
@@ -86,7 +86,6 @@ namespace TSTerrainGenerator.Core
                 if (t.RelZ < minZ) minZ = t.RelZ;
             }
 
-            // Group tiles by ContentGuid while preserving discovery order
             var groups = new Dictionary<string, List<PlacedTile2x2>>(StringComparer.OrdinalIgnoreCase);
             var orderedGuids = new List<string>();
 
@@ -110,25 +109,21 @@ namespace TSTerrainGenerator.Core
             using (var ms = new MemoryStream(expectedBytes))
             using (var bw = new BinaryWriter(ms))
             {
-                // 1. Header (6 bytes): Magic + Version
                 bw.Write(MagicNumber);
                 bw.Write(SlabVersionV2);
 
-                // 2. Counts (4 bytes): placeableLayoutsCount + creatureLayoutsCount (0)
                 bw.Write((ushort)layoutCount);
                 bw.Write((ushort)0);
 
-                // 3. Layouts (20 bytes each: 16B Guid + 2B AssetCount + 2B padding)
                 for (int i = 0; i < layoutCount; i++)
                 {
                     string guidStr = orderedGuids[i];
                     byte[] guidBytes = Guid.Parse(guidStr).ToByteArray();
                     bw.Write(guidBytes);
                     bw.Write((ushort)groups[guidStr].Count);
-                    bw.Write((ushort)0); // 4-byte alignment tail padding
+                    bw.Write((ushort)0);
                 }
 
-                // 4. Assets (8 bytes each: Pos54Bits10)
                 for (int i = 0; i < layoutCount; i++)
                 {
                     var groupTiles = groups[orderedGuids[i]];
@@ -170,7 +165,10 @@ namespace TSTerrainGenerator.Core
         }
 
         /// <summary>
-        /// Builds one or more V2 Slab payloads that each stay strictly below TaleSpire's 30 KB compressed limit.
+        /// Builds one or more V2 Slab payloads.
+        /// For compact maps that fit within a single 32x32 2x2 block and <= 26 KB compressed, returns 1 slab.
+        /// For large maps (up to 128x128 2x2 = 256x256 1x1), partitions tiles into 2D spatial 32x32 blocks (64x64 world units each)
+        /// so each block stays well under 30 KB and fits cleanly inside TaleSpire's 128x128 sector boundaries.
         /// </summary>
         public static List<BuiltSlabV2Payload> BuildChunkedSlabs(IReadOnlyList<PlacedTile2x2> tiles)
         {
@@ -178,15 +176,50 @@ namespace TSTerrainGenerator.Core
             if (tiles == null || tiles.Count == 0)
                 return result;
 
-            var single = BuildSingleSlab(tiles);
-            if (single.CompressedGZipBytes.Length <= MaxCompressedSlabBytes)
+            int maxGridX = 0;
+            int maxGridZ = 0;
+            for (int i = 0; i < tiles.Count; i++)
             {
-                result.Add(single);
-                return result;
+                if (tiles[i].GridX > maxGridX) maxGridX = tiles[i].GridX;
+                if (tiles[i].GridZ > maxGridZ) maxGridZ = tiles[i].GridZ;
             }
 
-            // Split recursively in half if a huge terrain exceeds 30 KB compressed
-            SplitAndBuildRecursive(tiles, 0, tiles.Count, result);
+            // Fast path: if the footprint is at most 40x40 2x2 cells (80x80 units) and total tiles <= 3500, try a single slab first
+            if (maxGridX < 40 && maxGridZ < 40 && tiles.Count <= 3500)
+            {
+                var single = BuildSingleSlab(tiles);
+                if (single.CompressedGZipBytes.Length <= 26000)
+                {
+                    result.Add(single);
+                    return result;
+                }
+            }
+
+            // Spatial 2D partitioning into 32x32 (2x2 cell) blocks (= 64x64 world units per block)
+            int blocksX = (maxGridX / SpatialBlockCells2x2) + 1;
+            int blocksZ = (maxGridZ / SpatialBlockCells2x2) + 1;
+            var buckets = new List<PlacedTile2x2>[blocksX * blocksZ];
+
+            for (int i = 0; i < tiles.Count; i++)
+            {
+                var t = tiles[i];
+                int bx = Math.Clamp(t.GridX / SpatialBlockCells2x2, 0, blocksX - 1);
+                int bz = Math.Clamp(t.GridZ / SpatialBlockCells2x2, 0, blocksZ - 1);
+                int bIdx = bz * blocksX + bx;
+                if (buckets[bIdx] == null)
+                    buckets[bIdx] = new List<PlacedTile2x2>(1024);
+                buckets[bIdx].Add(t);
+            }
+
+            for (int bIdx = 0; bIdx < buckets.Length; bIdx++)
+            {
+                var bucket = buckets[bIdx];
+                if (bucket == null || bucket.Count == 0)
+                    continue;
+
+                SplitAndBuildRecursive(bucket, 0, bucket.Count, result);
+            }
+
             return result;
         }
 
@@ -200,11 +233,14 @@ namespace TSTerrainGenerator.Core
             for (int i = 0; i < count; i++)
                 slice.Add(allTiles[start + i]);
 
-            var built = BuildSingleSlab(slice);
-            if (built.CompressedGZipBytes.Length <= MaxCompressedSlabBytes || count <= 64)
+            if (count <= 60000)
             {
-                output.Add(built);
-                return;
+                var built = BuildSingleSlab(slice);
+                if (built.CompressedGZipBytes.Length <= MaxCompressedSlabBytes || count <= 64)
+                {
+                    output.Add(built);
+                    return;
+                }
             }
 
             int half = count / 2;

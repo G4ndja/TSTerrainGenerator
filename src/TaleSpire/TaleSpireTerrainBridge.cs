@@ -11,7 +11,7 @@ namespace TSTerrainGenerator.TaleSpire
 {
     /// <summary>
     /// Isolates interactions with TaleSpire's BoardSessionManager, DataModel.Board, BoardBuilder,
-    /// SlabBuilderBoardTool, and CameraController for 2x2 procedural terrain placement.
+    /// SlabBuilderBoardTool, and CameraController for 2x2 procedural terrain placement (up to 256x256 units).
     /// </summary>
     public static class TaleSpireTerrainBridge
     {
@@ -19,14 +19,18 @@ namespace TSTerrainGenerator.TaleSpire
         {
             public BuiltSlabV2Payload Payload;
             public float3 TargetCornerWorldOrigin;
+            public int ChunkIndex;
+            public int TotalChunks;
         }
 
         private static readonly Queue<PendingSlabChunk> PendingChunks = new Queue<PendingSlabChunk>();
         private static Bounds? _lastGeneratedWorldBounds;
-        private static int _framesUntilNextChunk;
+        private static int _lastChunkCount = 1;
+        private static int _cooldownFrames;
 
         public static Bounds? LastGeneratedWorldBounds => _lastGeneratedWorldBounds;
         public static bool HasPendingChunks => PendingChunks.Count > 0;
+        public static Action<string> OnChunkProgressMessage;
 
         public static bool IsInBoardAndGm(out string statusMessage)
         {
@@ -34,13 +38,13 @@ namespace TSTerrainGenerator.TaleSpire
             {
                 if (!BoardSessionManager.HasInstance || !BoardSessionManager.InBoard || BoardSessionManager.Board == null)
                 {
-                    statusMessage = "Откройте доску (Board) в TaleSpire для генерации ландшафта.";
+                    statusMessage = "Откройте доску (Board) в TaleSpire.";
                     return false;
                 }
 
                 if (!LocalClient.HasInstance || !LocalClient.IsInGmMode)
                 {
-                    statusMessage = "Переключитесь в режим Мастера (GM Mode / клавиша Tab) для строительства.";
+                    statusMessage = "Включите режим Мастера (GM Mode / Tab).";
                     return false;
                 }
 
@@ -49,7 +53,7 @@ namespace TSTerrainGenerator.TaleSpire
             }
             catch (Exception ex)
             {
-                statusMessage = $"Ожидание инициализации доски ({ex.Message}).";
+                statusMessage = $"Ожидание доски ({ex.Message}).";
                 return false;
             }
         }
@@ -101,10 +105,6 @@ namespace TSTerrainGenerator.TaleSpire
                 SnapToGridStep(settings.CustomOriginZ, 2f));
         }
 
-        /// <summary>
-        /// Places the generated 2x2 terrain directly onto the active TaleSpire board at the target origin
-        /// using TaleSpire's native V2 Slab paste pipeline (1 atomic Undo operation per slab chunk).
-        /// </summary>
         public static bool TryPlaceTerrainOnBoard(
             TerrainGenerationResult terrain,
             TerrainGenSettings settings,
@@ -122,7 +122,6 @@ namespace TSTerrainGenerator.TaleSpire
 
             try
             {
-                // Ensure Builder Mode is active so ClientHistory and BoardBuilder hooks work seamlessly
                 if (!BoardBuilder.InBuilderMode)
                     BoardBuilder.SetMode(true);
 
@@ -159,14 +158,16 @@ namespace TSTerrainGenerator.TaleSpire
                     PendingChunks.Enqueue(new PendingSlabChunk
                     {
                         Payload = chunk,
-                        TargetCornerWorldOrigin = targetOrigin
+                        TargetCornerWorldOrigin = targetOrigin,
+                        ChunkIndex = i + 1,
+                        TotalChunks = chunks.Count
                     });
                 }
 
                 _lastGeneratedWorldBounds = worldBounds;
-                _framesUntilNextChunk = 0;
+                _lastChunkCount = chunks.Count;
+                _cooldownFrames = 0;
 
-                // Execute the first chunk immediately
                 if (!ProcessNextPendingChunk(logger, out string chunkErr))
                 {
                     PendingChunks.Clear();
@@ -174,13 +175,13 @@ namespace TSTerrainGenerator.TaleSpire
                     return false;
                 }
 
-                int totalKb = 0;
+                int totalBytes = 0;
                 for (int i = 0; i < chunks.Count; i++)
-                    totalKb += chunks[i].CompressedGZipBytes.Length;
+                    totalBytes += chunks[i].CompressedGZipBytes.Length;
 
                 statusMessage = chunks.Count == 1
-                    ? $"Ландшафт размещён: {terrain.TotalPlacedTileCount} тайлов (2x2) в ({minCorner.x:0}, {minCorner.y:0.#}, {minCorner.z:0}) [{totalKb / 1024f:0.1} КБ]."
-                    : $"Размещение ландшафта ({chunks.Count} секций, {terrain.TotalPlacedTileCount} тайлов 2x2)...";
+                    ? $"Размещено {terrain.TotalPlacedTileCount} тайлов 2×2 ({terrain.WorldWidthUnits:0}×{terrain.WorldDepthUnits:0} ед., {totalBytes / 1024f:0.1} КБ)."
+                    : $"Размещение {terrain.WorldWidthUnits:0}×{terrain.WorldDepthUnits:0} ед. (секция 1/{chunks.Count}, всего {terrain.TotalPlacedTileCount} тайлов 2×2)...";
 
                 logger?.LogInfo(statusMessage);
                 return true;
@@ -188,14 +189,11 @@ namespace TSTerrainGenerator.TaleSpire
             catch (Exception ex)
             {
                 logger?.LogError($"Failed to place generated terrain on board: {ex}");
-                statusMessage = $"Ошибка размещения на доске: {ex.Message}";
+                statusMessage = $"Ошибка размещения: {ex.Message}";
                 return false;
             }
         }
 
-        /// <summary>
-        /// Spawns the generated terrain as an interactive Slab in the GM's hand (cursor) using SlabBuilderBoardTool.
-        /// </summary>
         public static bool TrySpawnTerrainToHand(
             TerrainGenerationResult terrain,
             ManualLogSource logger,
@@ -212,10 +210,16 @@ namespace TSTerrainGenerator.TaleSpire
 
             try
             {
+                if (terrain.PlacedTiles.Count > 60000)
+                {
+                    statusMessage = "Ландшафт слишком велик для одного Slab на курсоре. Используйте «Сгенерировать на стол» (авто-чанкинг).";
+                    return false;
+                }
+
                 var payload = SlabV2Builder.BuildSingleSlab(terrain.PlacedTiles);
                 if (payload.CompressedGZipBytes.Length > SlabV2Builder.MaxCompressedSlabBytes)
                 {
-                    statusMessage = $"Слэб слишком велик для курсора ({payload.CompressedGZipBytes.Length / 1024f:0.1} КБ > 30 КБ). Используйте «Сгенерировать на стол» (авто-чанкинг).";
+                    statusMessage = $"Слэб ({payload.CompressedGZipBytes.Length / 1024f:0.1} КБ) > лимита 30 КБ для курсора. Нажмите «Сгенерировать на стол».";
                     return false;
                 }
 
@@ -233,21 +237,18 @@ namespace TSTerrainGenerator.TaleSpire
                         nativeBytes.Dispose();
                 }
 
-                statusMessage = $"Ландшафт взят на курсор ({terrain.TotalPlacedTileCount} тайлов 2x2, {payload.CompressedGZipBytes.Length / 1024f:0.1} КБ). Кликните ЛКМ на доске для постройки.";
+                statusMessage = $"Slab на курсоре ({terrain.TotalPlacedTileCount} тайлов 2×2, {payload.CompressedGZipBytes.Length / 1024f:0.1} КБ). Кликните ЛКМ на столе.";
                 logger?.LogInfo(statusMessage);
                 return true;
             }
             catch (Exception ex)
             {
                 logger?.LogError($"Failed to spawn terrain slab to hand: {ex}");
-                statusMessage = $"Ошибка передачи Slab на курсор: {ex.Message}";
+                statusMessage = $"Ошибка Slab на курсор: {ex.Message}";
                 return false;
             }
         }
 
-        /// <summary>
-        /// Copies the generated terrain as a ```slab...``` Base64 string to the Windows clipboard.
-        /// </summary>
         public static bool TryCopySlabCodeToClipboard(
             TerrainGenerationResult terrain,
             ManualLogSource logger,
@@ -261,17 +262,23 @@ namespace TSTerrainGenerator.TaleSpire
 
             try
             {
+                if (terrain.PlacedTiles.Count > 60000)
+                {
+                    statusMessage = "Карта слишком велика для одного текстового Slab. Используйте «Сгенерировать на стол».";
+                    return false;
+                }
+
                 var payload = SlabV2Builder.BuildSingleSlab(terrain.PlacedTiles);
                 string code = payload.ToMarkdownSlabCode();
                 GUIUtility.systemCopyBuffer = code;
 
                 if (payload.CompressedGZipBytes.Length > SlabV2Builder.MaxCompressedSlabBytes)
                 {
-                    statusMessage = $"Код Slab скопирован ({payload.CompressedGZipBytes.Length / 1024f:0.1} КБ — внимание: превышает лимит 30 КБ буфера TaleSpire).";
+                    statusMessage = $"Код скопирован ({payload.CompressedGZipBytes.Length / 1024f:0.1} КБ > 30 КБ лимита буфера TaleSpire).";
                 }
                 else
                 {
-                    statusMessage = $"Код Slab скопирован в буфер обмена ({terrain.TotalPlacedTileCount} тайлов 2x2, {payload.CompressedGZipBytes.Length / 1024f:0.1} КБ). Вставьте в игре через Ctrl+V.";
+                    statusMessage = $"Код Slab скопирован ({terrain.TotalPlacedTileCount} тайлов 2×2, {payload.CompressedGZipBytes.Length / 1024f:0.1} КБ). Вставьте через Ctrl+V.";
                 }
 
                 logger?.LogInfo(statusMessage);
@@ -292,15 +299,20 @@ namespace TSTerrainGenerator.TaleSpire
 
             try
             {
-                BoardBuilder.Undo();
-                statusMessage = "Выполнен откат последнего действия (Undo).";
+                int steps = Math.Clamp(_lastChunkCount, 1, 16);
+                for (int i = 0; i < steps; i++)
+                    BoardBuilder.Undo();
+                _lastChunkCount = 1;
+                statusMessage = steps > 1
+                    ? $"Выполнен откат последнего ландшафта ({steps} секций Undo)."
+                    : "Выполнен откат последнего действия (Undo).";
                 logger?.LogInfo(statusMessage);
                 return true;
             }
             catch (Exception ex)
             {
                 logger?.LogWarning($"Undo failed: {ex.Message}");
-                statusMessage = $"Не удалось выполнить Undo: {ex.Message}";
+                statusMessage = $"Ошибка Undo: {ex.Message}";
                 return false;
             }
         }
@@ -335,8 +347,24 @@ namespace TSTerrainGenerator.TaleSpire
                 if (board == null)
                     return false;
 
-                LinkedSelection sel = BoardBuilder.MakeSelectionAtPointInTime(worldBounds);
-                BoardBuilder.DeleteAssetsInSelection(sel);
+                // Split deletion across 64x64-unit sector-friendly sub-bounds if the area is huge (e.g. 256x256)
+                Vector3 min = worldBounds.min;
+                Vector3 max = worldBounds.max;
+                const float maxStepXZ = 64f;
+
+                for (float x0 = min.x; x0 < max.x - 0.05f; x0 += maxStepXZ)
+                {
+                    float x1 = Mathf.Min(max.x, x0 + maxStepXZ);
+                    for (float z0 = min.z; z0 < max.z - 0.05f; z0 += maxStepXZ)
+                    {
+                        float z1 = Mathf.Min(max.z, z0 + maxStepXZ);
+                        var subBounds = new Bounds();
+                        subBounds.SetMinMax(new Vector3(x0, min.y, z0), new Vector3(x1, max.y, z1));
+                        LinkedSelection sel = BoardBuilder.MakeSelectionAtPointInTime(subBounds);
+                        BoardBuilder.DeleteAssetsInSelection(sel);
+                    }
+                }
+
                 logger?.LogInfo($"Deleted assets in bounds min={worldBounds.min} max={worldBounds.max}.");
                 return true;
             }
@@ -348,20 +376,42 @@ namespace TSTerrainGenerator.TaleSpire
         }
 
         /// <summary>
-        /// Called every Unity Update() to feed multi-chunk slabs (if any) frame-by-frame into Board.
+        /// Called every Unity Update() to feed multi-chunk slabs into Board only after previous local ops have drained.
         /// </summary>
         public static void Tick(ManualLogSource logger)
         {
             if (PendingChunks.Count == 0)
                 return;
 
-            if (_framesUntilNextChunk > 0)
+            var board = BoardSessionManager.Board;
+            if (board == null)
             {
-                _framesUntilNextChunk--;
+                PendingChunks.Clear();
                 return;
             }
 
-            ProcessNextPendingChunk(logger, out _);
+            // Wait until Board._localOps has drained (including any sector load retries) before overwriting ClientClipboard.Current
+            if (board.LocalOps != null && board.LocalOps.Count > 0)
+                return;
+
+            if (_cooldownFrames > 0)
+            {
+                _cooldownFrames--;
+                return;
+            }
+
+            if (ProcessNextPendingChunk(logger, out string err))
+            {
+                if (PendingChunks.Count == 0)
+                {
+                    OnChunkProgressMessage?.Invoke("Генерация завершена: все секции ландшафта размещены на доске.");
+                }
+            }
+            else
+            {
+                PendingChunks.Clear();
+                OnChunkProgressMessage?.Invoke(err);
+            }
         }
 
         private static bool ProcessNextPendingChunk(ManualLogSource logger, out string error)
@@ -385,20 +435,22 @@ namespace TSTerrainGenerator.TaleSpire
                 PushToTsClipboardResult pushRes = board.PushDataToTsClipboard(nativeBytes, out Copied copied);
                 if (pushRes != PushToTsClipboardResult.Success || copied == null)
                 {
-                    error = $"TaleSpire отклонил буфер Slab: {pushRes}";
+                    error = $"TaleSpire отклонил буфер Slab (секция {chunk.ChunkIndex}/{chunk.TotalChunks}): {pushRes}";
                     logger?.LogError(error);
                     return false;
                 }
 
-                // In Board.ApplyOp(PasteCopiedOp):
-                // offset = op.Origin - math.mul(rot, copied.RoughBoundsInfo.Origin)
-                // For angleI = 0 (identity rotation), passing TargetCornerWorldOrigin + copied.RoughBoundsInfo.Origin
-                // places every tile at TargetCornerWorldOrigin + tile.LocalPos.
                 float3 roughOrigin = copied.RoughBoundsInfo.Origin;
                 float3 pastePos = chunk.TargetCornerWorldOrigin + roughOrigin;
 
                 board.PasteCopied(pastePos, 0, 0UL);
-                _framesUntilNextChunk = 2;
+                _cooldownFrames = 1;
+
+                if (chunk.TotalChunks > 1 && PendingChunks.Count > 0)
+                {
+                    OnChunkProgressMessage?.Invoke($"Размещение ландшафта: секция {chunk.ChunkIndex} из {chunk.TotalChunks}...");
+                }
+
                 return true;
             }
             finally

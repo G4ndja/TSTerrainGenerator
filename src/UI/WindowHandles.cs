@@ -54,8 +54,8 @@ namespace TSTerrainGenerator.UI
     public sealed class WindowResizeHandle : MonoBehaviour, IPointerDownHandler, IBeginDragHandler, IDragHandler
     {
         public RectTransform TargetWindow;
-        public Vector2 MinSize = new Vector2(860f, 560f);
-        public Vector2 MaxSize = new Vector2(1380f, 940f);
+        public Vector2 MinSize = new Vector2(380f, 540f);
+        public Vector2 MaxSize = new Vector2(720f, 1040f);
 
         private RectTransform _parentRect;
         private Vector2 _startPointerLocal;

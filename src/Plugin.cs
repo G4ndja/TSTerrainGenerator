@@ -18,7 +18,7 @@ namespace TSTerrainGenerator
     {
         public const string PluginGuid = "com.akmen.talespire.terraingenerator";
         public const string PluginName = "TSTerrainGenerator";
-        public const string PluginVersion = "0.1.0";
+        public const string PluginVersion = "0.2.0";
         public const string StorageFolderName = "TSTerrainGenerator";
 
         private static readonly ConcurrentQueue<Action> MainThreadQueue = new ConcurrentQueue<Action>();

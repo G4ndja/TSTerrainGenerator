@@ -102,7 +102,7 @@ namespace TSTerrainGenerator.UI
             RectOffset padding = null,
             TextAnchor alignment = TextAnchor.MiddleLeft,
             bool expandWidth = false,
-            bool expandHeight = true)
+            bool expandHeight = false)
         {
             var h = go.AddComponent<HorizontalLayoutGroup>();
             h.spacing = spacing;
@@ -183,7 +183,7 @@ namespace TSTerrainGenerator.UI
                 btn.onClick.AddListener(() => onClick());
 
             var lbl = CreateLabel(rt, text, fontSize, textColor, bold, alignment, false, "Text");
-            Stretch(lbl.rectTransform, 6f, 2f, 6f, 2f);
+            Stretch(lbl.rectTransform, 5f, 1f, 5f, 1f);
 
             return new StyledButton
             {
@@ -236,6 +236,10 @@ namespace TSTerrainGenerator.UI
                    Mathf.Abs(a.a - b.a) < 0.002f;
         }
 
+        /// <summary>
+        /// Creates a compact two-line slider control with fine -/+ nudge buttons and a properly bounded thumb handle
+        /// that never overflows into the header label above.
+        /// </summary>
         public static LabeledSliderControl CreateLabeledSlider(
             Transform parent,
             string title,
@@ -244,53 +248,85 @@ namespace TSTerrainGenerator.UI
             float initialValue,
             bool wholeNumbers,
             Func<float, string> formatValue,
-            Action<float> onValueChanged)
+            Action<float> onValueChanged,
+            float stepSize = 0f)
         {
             var rootRt = CreateRect("SliderRow", parent);
             AddVerticalLayout(rootRt.gameObject, 2f, new RectOffset(0, 0, 1, 2), TextAnchor.UpperLeft, true, false);
+            FixHeight(rootRt.gameObject, 36f);
 
             var topRow = CreateRect("Header", rootRt);
-            AddHorizontalLayout(topRow.gameObject, 4f, null, TextAnchor.MiddleLeft, false, true);
-            FixHeight(topRow.gameObject, 18f);
+            AddHorizontalLayout(topRow.gameObject, 4f, null, TextAnchor.MiddleLeft, false, false);
+            FixHeight(topRow.gameObject, 16f);
 
-            var titleLbl = CreateLabel(topRow, title, 12f, UiTheme.TextSecondary, false, TextAlignmentOptions.MidlineLeft, false, "Title");
-            SetLayout(titleLbl.gameObject, flexibleWidth: 1f, minHeight: 18f);
+            var titleLbl = CreateLabel(topRow, title, 11.5f, UiTheme.TextSecondary, false, TextAlignmentOptions.MidlineLeft, false, "Title");
+            SetLayout(titleLbl.gameObject, flexibleWidth: 1f, minHeight: 16f, preferredHeight: 16f, flexibleHeight: 0f);
 
             string initText = formatValue != null ? formatValue(initialValue) : initialValue.ToString("0.##");
-            var valLbl = CreateLabel(topRow, initText, 12f, UiTheme.Gold, true, TextAlignmentOptions.MidlineRight, false, "Value");
-            SetLayout(valLbl.gameObject, minWidth: 80f, preferredWidth: 110f, flexibleWidth: 0f);
+            var valLbl = CreateLabel(topRow, initText, 11.5f, UiTheme.Gold, true, TextAlignmentOptions.MidlineRight, false, "Value");
+            SetLayout(valLbl.gameObject, minWidth: 86f, preferredWidth: 112f, flexibleWidth: 0f, minHeight: 16f, preferredHeight: 16f, flexibleHeight: 0f);
 
-            // Track + Fill + Handle slider
-            var sliderRt = CreateRect("Slider", rootRt);
-            FixHeight(sliderRt.gameObject, 18f);
+            var trackRow = CreateRect("TrackRow", rootRt);
+            AddHorizontalLayout(trackRow.gameObject, 4f, null, TextAnchor.MiddleCenter, false, false);
+            FixHeight(trackRow.gameObject, 16f);
+
+            float nudgeStep = stepSize > 0f
+                ? stepSize
+                : (wholeNumbers ? 1f : Mathf.Max(0.01f, (maxValue - minValue) * 0.02f));
+
+            Slider slider = null;
+
+            var minusBtn = CreateButton(
+                trackRow,
+                "−",
+                UiTheme.BtnSubtle,
+                UiTheme.TextSecondary,
+                11f,
+                () =>
+                {
+                    if (slider == null) return;
+                    slider.value = Mathf.Clamp(slider.value - nudgeStep, slider.minValue, slider.maxValue);
+                },
+                true,
+                TextAlignmentOptions.Center,
+                "MinusBtn");
+            FixSize(minusBtn.GameObject, 18f, 15f);
+
+            var sliderRt = CreateRect("Slider", trackRow);
+            SetLayout(sliderRt.gameObject, flexibleWidth: 1f, minHeight: 16f, preferredHeight: 16f, flexibleHeight: 0f);
 
             var bgRt = CreateRect("Background", sliderRt);
-            bgRt.anchorMin = new Vector2(0f, 0.30f);
-            bgRt.anchorMax = new Vector2(1f, 0.70f);
-            bgRt.offsetMin = new Vector2(4f, 0f);
-            bgRt.offsetMax = new Vector2(-4f, 0f);
+            bgRt.anchorMin = new Vector2(0f, 0.25f);
+            bgRt.anchorMax = new Vector2(1f, 0.75f);
+            bgRt.offsetMin = new Vector2(2f, 0f);
+            bgRt.offsetMax = new Vector2(-2f, 0f);
             AddBackground(bgRt.gameObject, UiTheme.InputBg, true);
             AddBorder(bgRt.gameObject, UiTheme.BorderSubtle, 1f);
 
             var fillArea = CreateRect("Fill Area", sliderRt);
-            fillArea.anchorMin = new Vector2(0f, 0.30f);
-            fillArea.anchorMax = new Vector2(1f, 0.70f);
-            fillArea.offsetMin = new Vector2(5f, 1f);
-            fillArea.offsetMax = new Vector2(-5f, -1f);
+            fillArea.anchorMin = new Vector2(0f, 0.25f);
+            fillArea.anchorMax = new Vector2(1f, 0.75f);
+            fillArea.offsetMin = new Vector2(3f, 1f);
+            fillArea.offsetMax = new Vector2(-3f, -1f);
 
             var fillRt = CreateRect("Fill", fillArea);
             Stretch(fillRt);
-            AddBackground(fillRt.gameObject, new Color(0.75f, 0.58f, 0.25f, 0.85f), false);
+            AddBackground(fillRt.gameObject, new Color(0.78f, 0.60f, 0.26f, 0.88f), false);
 
             var handleSlideArea = CreateRect("Handle Slide Area", sliderRt);
-            Stretch(handleSlideArea, 6f, 0f, 6f, 0f);
+            handleSlideArea.anchorMin = new Vector2(0f, 0.12f);
+            handleSlideArea.anchorMax = new Vector2(1f, 0.88f);
+            handleSlideArea.offsetMin = new Vector2(6f, 0f);
+            handleSlideArea.offsetMax = new Vector2(-6f, 0f);
 
+            // Note: Unity Slider sets handleRect.anchorMin.y = 0 and anchorMax.y = 1 automatically,
+            // so sizeDelta.y MUST be 0f so the thumb stays strictly within handleSlideArea height!
             var handleRt = CreateRect("Handle", handleSlideArea);
-            handleRt.sizeDelta = new Vector2(12f, 16f);
+            handleRt.sizeDelta = new Vector2(10f, 0f);
             var handleImg = AddBackground(handleRt.gameObject, UiTheme.Gold, true);
-            AddBorder(handleRt.gameObject, new Color(0.1f, 0.1f, 0.14f, 1f), 1f);
+            AddBorder(handleRt.gameObject, new Color(0.10f, 0.12f, 0.16f, 1f), 1f);
 
-            var slider = sliderRt.gameObject.AddComponent<Slider>();
+            slider = sliderRt.gameObject.AddComponent<Slider>();
             slider.fillRect = fillRt;
             slider.handleRect = handleRt;
             slider.targetGraphic = handleImg;
@@ -303,6 +339,22 @@ namespace TSTerrainGenerator.UI
             var nav = slider.navigation;
             nav.mode = Navigation.Mode.None;
             slider.navigation = nav;
+
+            var plusBtn = CreateButton(
+                trackRow,
+                "+",
+                UiTheme.BtnSubtle,
+                UiTheme.TextSecondary,
+                11f,
+                () =>
+                {
+                    if (slider == null) return;
+                    slider.value = Mathf.Clamp(slider.value + nudgeStep, slider.minValue, slider.maxValue);
+                },
+                true,
+                TextAlignmentOptions.Center,
+                "PlusBtn");
+            FixSize(plusBtn.GameObject, 18f, 15f);
 
             slider.onValueChanged.AddListener(v =>
             {
@@ -333,7 +385,7 @@ namespace TSTerrainGenerator.UI
             AddBorder(rt.gameObject, UiTheme.BorderSubtle, 1f);
 
             var viewport = CreateRect("Text Area", rt);
-            Stretch(viewport, 7f, 3f, 7f, 3f);
+            Stretch(viewport, 6f, 2f, 6f, 2f);
             viewport.gameObject.AddComponent<RectMask2D>();
 
             var ph = CreateLabel(
@@ -399,7 +451,7 @@ namespace TSTerrainGenerator.UI
             contentRect.anchoredPosition = Vector2.zero;
             contentRect.sizeDelta = new Vector2(0f, 0f);
 
-            AddVerticalLayout(contentRect.gameObject, 6f, new RectOffset(6, 6, 6, 10), TextAnchor.UpperLeft, true, false);
+            AddVerticalLayout(contentRect.gameObject, 5f, new RectOffset(4, 4, 4, 8), TextAnchor.UpperLeft, true, false);
             var csf = contentRect.gameObject.AddComponent<ContentSizeFitter>();
             csf.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
             csf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
@@ -441,12 +493,12 @@ namespace TSTerrainGenerator.UI
             return rt.gameObject;
         }
 
-        public static RectTransform CreateCard(Transform parent, Color? bgColor = null, float spacing = 5f, RectOffset padding = null, string name = "Card")
+        public static RectTransform CreateCard(Transform parent, Color? bgColor = null, float spacing = 4f, RectOffset padding = null, string name = "Card")
         {
             var rt = CreateRect(name, parent);
             AddBackground(rt.gameObject, bgColor ?? UiTheme.CardBg, false);
             AddBorder(rt.gameObject, UiTheme.BorderSubtle, 1f);
-            AddVerticalLayout(rt.gameObject, spacing, padding ?? new RectOffset(8, 8, 7, 7), TextAnchor.UpperLeft, true, false);
+            AddVerticalLayout(rt.gameObject, spacing, padding ?? new RectOffset(8, 8, 6, 6), TextAnchor.UpperLeft, true, false);
             return rt;
         }
     }
