@@ -1,0 +1,213 @@
+using System;
+using System.Collections.Concurrent;
+using System.IO;
+using BepInEx;
+using BepInEx.Configuration;
+using BepInEx.Logging;
+using Newtonsoft.Json;
+using TaleSpire.Ui;
+using TSTerrainGenerator.Core;
+using TSTerrainGenerator.TaleSpire;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace TSTerrainGenerator
+{
+    [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
+    public sealed class Plugin : BaseUnityPlugin
+    {
+        public const string PluginGuid = "com.akmen.talespire.terraingenerator";
+        public const string PluginName = "TSTerrainGenerator";
+        public const string PluginVersion = "0.1.0";
+        public const string StorageFolderName = "TSTerrainGenerator";
+
+        private static readonly ConcurrentQueue<Action> MainThreadQueue = new ConcurrentQueue<Action>();
+
+        public static Plugin Instance { get; private set; }
+        internal static ManualLogSource LogSource { get; private set; }
+
+        private ConfigEntry<KeyCode> _toggleHotkey;
+        private ConfigEntry<DockSide> _dockSide;
+
+        private string _settingsFilePath;
+        private TerrainGenSettings _settings;
+        private Sprite _tabIcon;
+        private FloatingWindowHost _windowHost;
+        private float _nextMountCheckTime;
+
+        public static void EnqueueMainThread(Action action)
+        {
+            if (action != null)
+                MainThreadQueue.Enqueue(action);
+        }
+
+        private void Awake()
+        {
+            Instance = this;
+            LogSource = Logger;
+            InjectionFlagHelper.Initialize(this, Logger);
+
+            _toggleHotkey = Config.Bind(
+                "Общие",
+                "ToggleHotkey",
+                KeyCode.Insert,
+                "Клавиша открытия/закрытия окна процедурного генератора ландшафта.");
+
+            _dockSide = Config.Bind(
+                "Интерфейс",
+                "DockSide",
+                DockSide.Right,
+                "Сторона встроенной боковой панели TaleSpire (Right или Left) для кнопки генератора.");
+
+            string storageDir = Path.Combine(Paths.ConfigPath, StorageFolderName);
+            Directory.CreateDirectory(storageDir);
+            _settingsFilePath = Path.Combine(storageDir, "terrain_settings.json");
+            _settings = LoadOrCreateSettings();
+
+            _tabIcon = FloatingWindowHost.CreateTerrainDockIconSprite();
+            _windowHost = new FloatingWindowHost(
+                _settings,
+                _tabIcon,
+                Logger,
+                () => _dockSide.Value,
+                SaveSettings);
+
+            _dockSide.SettingChanged += (_, __) => EnqueueMainThread(() => _windowHost.EnsureMounted());
+
+            GUIManager.OnGUIManagerInitalized += OnGuiManagerInitialized;
+            SceneManager.sceneLoaded += OnSceneLoaded;
+
+            if (GUIManager.HasInstance && GUIManager.Instance.HasInitalized)
+                _windowHost.EnsureMounted();
+
+            Logger.LogInfo($"{PluginName} v{PluginVersion} loaded. Hotkey={_toggleHotkey.Value}, Dock={_dockSide.Value}.");
+        }
+
+        private void OnDestroy()
+        {
+            GUIManager.OnGUIManagerInitalized -= OnGuiManagerInitialized;
+            SceneManager.sceneLoaded -= OnSceneLoaded;
+            _windowHost?.Shutdown();
+            InjectionFlagHelper.Shutdown();
+        }
+
+        private void OnGuiManagerInitialized()
+        {
+            EnqueueMainThread(() => _windowHost.EnsureMounted());
+        }
+
+        private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+        {
+            _nextMountCheckTime = Time.unscaledTime + 0.25f;
+        }
+
+        private void Update()
+        {
+            while (MainThreadQueue.TryDequeue(out var action))
+            {
+                try
+                {
+                    action?.Invoke();
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogError($"Main-thread callback failed: {ex}");
+                }
+            }
+
+            TaleSpireTerrainBridge.Tick(Logger);
+
+            if (Time.unscaledTime >= _nextMountCheckTime)
+            {
+                _nextMountCheckTime = Time.unscaledTime + 1.0f;
+                if (!_windowHost.IsMounted && GUIManager.HasInstance && GUIManager.Instance.HasInitalized)
+                    _windowHost.EnsureMounted();
+            }
+
+            bool inputFocused = IsAnyInputFieldFocused();
+            bool modifierHeld = IsModifierHeld();
+
+            if (!inputFocused && !modifierHeld)
+            {
+                if (_toggleHotkey.Value != KeyCode.None && Input.GetKeyDown(_toggleHotkey.Value))
+                    _windowHost.Toggle();
+            }
+
+            if (Input.GetKeyDown(KeyCode.Escape) && _windowHost != null && _windowHost.IsOpen && !inputFocused)
+            {
+                _windowHost.Hide();
+            }
+        }
+
+        private TerrainGenSettings LoadOrCreateSettings()
+        {
+            try
+            {
+                if (File.Exists(_settingsFilePath))
+                {
+                    string json = File.ReadAllText(_settingsFilePath);
+                    var loaded = JsonConvert.DeserializeObject<TerrainGenSettings>(json);
+                    if (loaded != null)
+                    {
+                        loaded.ClampAndValidate();
+                        return loaded;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning($"Failed to load terrain settings from '{_settingsFilePath}': {ex.Message}");
+            }
+
+            var fresh = new TerrainGenSettings();
+            fresh.ClampAndValidate();
+            return fresh;
+        }
+
+        private void SaveSettings()
+        {
+            try
+            {
+                _settings.ClampAndValidate();
+                string json = JsonConvert.SerializeObject(_settings, Formatting.Indented);
+                File.WriteAllText(_settingsFilePath, json);
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning($"Failed to save terrain settings: {ex.Message}");
+            }
+        }
+
+        private static bool IsModifierHeld()
+        {
+            return Input.GetKey(KeyCode.LeftControl) ||
+                   Input.GetKey(KeyCode.RightControl) ||
+                   Input.GetKey(KeyCode.LeftAlt) ||
+                   Input.GetKey(KeyCode.RightAlt) ||
+                   Input.GetKey(KeyCode.LeftCommand) ||
+                   Input.GetKey(KeyCode.RightCommand);
+        }
+
+        private static bool IsAnyInputFieldFocused()
+        {
+            if (InputFieldManager.IsInputFieldActive())
+                return true;
+
+            try
+            {
+                var current = UnityEngine.EventSystems.EventSystem.current?.currentSelectedGameObject;
+                if (current != null &&
+                    (current.GetComponent<TMPro.TMP_InputField>() != null ||
+                     current.GetComponent<UnityEngine.UI.InputField>() != null))
+                {
+                    return true;
+                }
+            }
+            catch
+            {
+            }
+
+            return false;
+        }
+    }
+}

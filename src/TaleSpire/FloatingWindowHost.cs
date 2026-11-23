@@ -1,0 +1,341 @@
+using System;
+using System.Reflection;
+using BepInEx.Logging;
+using HarmonyLib;
+using TSTerrainGenerator.Core;
+using TSTerrainGenerator.UI;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace TSTerrainGenerator.TaleSpire
+{
+    public enum DockSide
+    {
+        Right,
+        Left
+    }
+
+    /// <summary>
+    /// Hosts the procedural terrain generator as a movable/resizable floating window on TaleSpire's Canvas,
+    /// paired with a native UI_BorderContainer dock button trigger.
+    /// </summary>
+    public sealed class FloatingWindowHost
+    {
+        private static readonly FieldInfo GuiCanvasField = AccessTools.Field(typeof(GUIManager), "_canvas");
+        private static readonly FieldInfo GuiTsRectField = AccessTools.Field(typeof(GUIManager), "_tsRect");
+        private static readonly FieldInfo RightBorderField = AccessTools.Field(typeof(GUIManager), "_rightBornerContainer");
+        private static readonly FieldInfo LeftBorderField = AccessTools.Field(typeof(GUIManager), "_leftBornerContainer");
+        private static readonly FieldInfo ContentContainerField = AccessTools.Field(typeof(UI_BorderContainer), "_contentContainer");
+        private static readonly FieldInfo ContentIconField = AccessTools.Field(typeof(UIContainerContent), "_icon");
+        private static readonly FieldInfo ContentNameField = AccessTools.Field(typeof(UIContainerContent), "_panelName");
+
+        private readonly TerrainGenSettings _settings;
+        private readonly Sprite _tabIcon;
+        private readonly ManualLogSource _logger;
+        private readonly Func<DockSide> _dockSideProvider;
+        private readonly Action _onSaveSettings;
+
+        private GUIManager _mountedGui;
+        private UI_BorderContainer _mountedContainer;
+        private GameObject _dockTriggerRoot;
+        private GameObject _windowRoot;
+        private TerrainGeneratorPanelView _panelView;
+
+        public bool IsMounted =>
+            _windowRoot != null &&
+            _panelView != null &&
+            GUIManager.HasInstance &&
+            _mountedGui == GUIManager.Instance;
+
+        public bool IsOpen => IsMounted && _windowRoot.activeSelf;
+
+        public FloatingWindowHost(
+            TerrainGenSettings settings,
+            Sprite tabIcon,
+            ManualLogSource logger,
+            Func<DockSide> dockSideProvider,
+            Action onSaveSettings)
+        {
+            _settings = settings;
+            _tabIcon = tabIcon;
+            _logger = logger;
+            _dockSideProvider = dockSideProvider;
+            _onSaveSettings = onSaveSettings;
+        }
+
+        public void Shutdown()
+        {
+            if (_dockTriggerRoot != null)
+            {
+                UnityEngine.Object.Destroy(_dockTriggerRoot);
+                _dockTriggerRoot = null;
+            }
+
+            if (_windowRoot != null)
+            {
+                UnityEngine.Object.Destroy(_windowRoot);
+                _windowRoot = null;
+                _panelView = null;
+            }
+        }
+
+        public bool EnsureMounted()
+        {
+            try
+            {
+                if (!GUIManager.HasInstance || !GUIManager.Instance.HasInitalized)
+                    return false;
+
+                var gui = GUIManager.Instance;
+                var targetContainer = GetTargetContainer(gui);
+                if (IsMounted && _mountedContainer == targetContainer)
+                    return true;
+
+                UiTheme.EnsureFonts(_logger);
+
+                if (_windowRoot == null || _mountedGui != gui)
+                {
+                    if (_windowRoot != null)
+                        UnityEngine.Object.Destroy(_windowRoot);
+
+                    var parentRt = GetCanvasRoot(gui);
+                    if (parentRt == null)
+                    {
+                        _logger?.LogError("Could not locate GUIManager Canvas/RectTransform for terrain generator window.");
+                        return false;
+                    }
+
+                    _windowRoot = new GameObject("TSTerrainGenerator_FloatingWindow", typeof(RectTransform));
+                    var rt = _windowRoot.GetComponent<RectTransform>();
+                    rt.SetParent(parentRt, false);
+                    rt.anchorMin = new Vector2(0.5f, 0.5f);
+                    rt.anchorMax = new Vector2(0.5f, 0.5f);
+                    rt.pivot = new Vector2(0.5f, 0.5f);
+                    rt.anchoredPosition = Vector2.zero;
+
+                    var parentRect = parentRt.rect;
+                    float initW = parentRect.width > 120f ? Mathf.Min(1020f, parentRect.width * 0.94f) : 1020f;
+                    float initH = parentRect.height > 120f ? Mathf.Min(720f, parentRect.height * 0.92f) : 720f;
+                    rt.sizeDelta = new Vector2(initW, initH);
+                    rt.localScale = Vector3.one;
+
+                    var winCanvas = _windowRoot.AddComponent<Canvas>();
+                    winCanvas.overrideSorting = true;
+                    winCanvas.sortingOrder = 52;
+                    _windowRoot.AddComponent<GraphicRaycaster>();
+
+                    _panelView = _windowRoot.AddComponent<TerrainGeneratorPanelView>();
+                    _panelView.Initialize(_settings, _logger, Hide, _onSaveSettings);
+
+                    _windowRoot.SetActive(false);
+                }
+
+                if (_dockTriggerRoot != null)
+                {
+                    UnityEngine.Object.Destroy(_dockTriggerRoot);
+                    _dockTriggerRoot = null;
+                }
+
+                if (targetContainer != null)
+                {
+                    var contentTransform = ContentContainerField?.GetValue(targetContainer) as Transform;
+                    if (contentTransform != null)
+                    {
+                        _dockTriggerRoot = new GameObject("TSTerrainGenerator_DockTrigger", typeof(RectTransform));
+                        var drt = _dockTriggerRoot.GetComponent<RectTransform>();
+                        drt.SetParent(contentTransform, false);
+                        drt.SetAsLastSibling();
+                        drt.anchorMin = Vector2.zero;
+                        drt.anchorMax = Vector2.one;
+                        drt.offsetMin = Vector2.zero;
+                        drt.offsetMax = Vector2.zero;
+                        drt.localScale = Vector3.one;
+
+                        var content = _dockTriggerRoot.AddComponent<UIContainerContent>();
+                        content.GMVisable = true;
+                        content.PlayerVisable = false;
+                        content.SpectatorVisable = false;
+                        content.AllowedOutsideOfBoards = false;
+                        ContentIconField?.SetValue(content, _tabIcon);
+                        ContentNameField?.SetValue(content, "Генератор Ландшафта");
+
+                        var relay = _dockTriggerRoot.AddComponent<DockTriggerRelay>();
+                        relay.Initialize(targetContainer, Toggle);
+
+                        _dockTriggerRoot.SetActive(false);
+                        targetContainer.RequestIconUpdate();
+                    }
+                }
+
+                _mountedGui = gui;
+                _mountedContainer = targetContainer;
+                _logger?.LogInfo($"Mounted floating terrain generator window + {_dockSideProvider()} dock trigger.");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                if (_windowRoot != null)
+                {
+                    UnityEngine.Object.Destroy(_windowRoot);
+                    _windowRoot = null;
+                    _panelView = null;
+                }
+                _logger?.LogError($"Failed to mount floating terrain generator window: {ex}");
+                return false;
+            }
+        }
+
+        public void Open()
+        {
+            if (!EnsureMounted())
+                return;
+
+            try
+            {
+                _windowRoot.SetActive(true);
+                _windowRoot.transform.SetAsLastSibling();
+                _panelView.OnWindowOpened();
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogError($"Error opening terrain generator window: {ex}");
+            }
+        }
+
+        public void Hide()
+        {
+            if (_windowRoot != null && _windowRoot.activeSelf)
+            {
+                _windowRoot.SetActive(false);
+                _onSaveSettings?.Invoke();
+            }
+        }
+
+        public void Toggle()
+        {
+            if (IsOpen)
+                Hide();
+            else
+                Open();
+        }
+
+        private static RectTransform GetCanvasRoot(GUIManager gui)
+        {
+            var canvas = GuiCanvasField?.GetValue(gui) as Canvas;
+            if (canvas != null)
+                return canvas.GetComponent<RectTransform>();
+
+            return GuiTsRectField?.GetValue(gui) as RectTransform;
+        }
+
+        private UI_BorderContainer GetTargetContainer(GUIManager gui)
+        {
+            var side = _dockSideProvider != null ? _dockSideProvider() : DockSide.Right;
+            var primary = side == DockSide.Left
+                ? LeftBorderField?.GetValue(gui) as UI_BorderContainer
+                : RightBorderField?.GetValue(gui) as UI_BorderContainer;
+
+            if (primary != null)
+                return primary;
+
+            return (RightBorderField?.GetValue(gui) as UI_BorderContainer)
+                   ?? (LeftBorderField?.GetValue(gui) as UI_BorderContainer);
+        }
+
+        public static Sprite CreateTerrainDockIconSprite()
+        {
+            const int size = 64;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                name = "TSTerrainGenerator_TabIcon",
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp,
+                hideFlags = HideFlags.DontUnloadUnusedAsset
+            };
+
+            var clear = new Color32(0, 0, 0, 0);
+            var bg = new Color32(24, 32, 46, 235);
+            var gold = new Color32(226, 178, 84, 255);
+            var mtnBack = new Color32(92, 118, 152, 255);
+            var mtnFront = new Color32(74, 164, 102, 255);
+            var snow = new Color32(236, 242, 250, 255);
+
+            var pixels = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    int idx = y * size + x;
+                    bool inBox = x >= 4 && x < size - 4 && y >= 4 && y < size - 4;
+                    if (!inBox)
+                    {
+                        pixels[idx] = clear;
+                        continue;
+                    }
+
+                    bool isBorder = x <= 5 || x >= size - 6 || y <= 5 || y >= size - 6;
+                    if (isBorder)
+                    {
+                        pixels[idx] = gold;
+                        continue;
+                    }
+
+                    pixels[idx] = bg;
+
+                    // Sun circle top-right
+                    float sdx = x - 44f;
+                    float sdy = y - 46f;
+                    if (sdx * sdx + sdy * sdy <= 36f)
+                        pixels[idx] = gold;
+
+                    // Back mountain peak at (24, 48) down to y=14
+                    int backTop = 48 - Mathf.RoundToInt(Mathf.Abs(x - 24f) * 1.45f);
+                    if (y >= 14 && y <= backTop)
+                    {
+                        pixels[idx] = y >= 38 ? snow : mtnBack;
+                    }
+
+                    // Front mountain peak at (39, 40) down to y=12
+                    int frontTop = 40 - Mathf.RoundToInt(Mathf.Abs(x - 39f) * 1.35f);
+                    if (y >= 12 && y <= frontTop)
+                    {
+                        pixels[idx] = mtnFront;
+                    }
+                }
+            }
+
+            tex.SetPixels32(pixels);
+            tex.Apply(false, false);
+
+            var sprite = Sprite.Create(
+                tex,
+                new Rect(0, 0, size, size),
+                new Vector2(0.5f, 0.5f),
+                100f);
+            sprite.hideFlags = HideFlags.DontUnloadUnusedAsset;
+            return sprite;
+        }
+    }
+
+    internal sealed class DockTriggerRelay : MonoBehaviour, UIContainerContent.IOnOpen
+    {
+        private UI_BorderContainer _container;
+        private Action _onTriggered;
+
+        public void Initialize(UI_BorderContainer container, Action onTriggered)
+        {
+            _container = container;
+            _onTriggered = onTriggered;
+        }
+
+        public void OnOpen()
+        {
+            Plugin.EnqueueMainThread(() =>
+            {
+                if (_container != null)
+                    _container.SelectPanel((GameObject)null);
+                _onTriggered?.Invoke();
+            });
+        }
+    }
+}

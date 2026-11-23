@@ -1,0 +1,247 @@
+using System;
+
+namespace TSTerrainGenerator.Core
+{
+    public enum ReliefProfile
+    {
+        RollingHills = 0,
+        Plains = 1,
+        MountainRidges = 2,
+        TerracedPlateau = 3,
+        ValleyCanyon = 4,
+        Island = 5
+    }
+
+    public enum BiomeBlendMode
+    {
+        SingleBiome = 0,
+        DualPerlinPatches = 1,
+        DualElevation = 2,
+        DualGradient = 3,
+        DualRadial = 4,
+        MultiBiomeClimate = 5
+    }
+
+    public enum PreviewRenderMode
+    {
+        BiomeAndRelief = 0,
+        Heightmap = 1,
+        BiomeMask = 2
+    }
+
+    /// <summary>
+    /// Complete configuration for 2x2 Perlin-noise procedural terrain generation.
+    /// </summary>
+    [Serializable]
+    public sealed class TerrainGenSettings
+    {
+        // Default Multi-Biome mask: Grassland, Jungle, Desert, Snow, Swamp, RockyHighlands
+        public const uint DefaultMultiBiomeMask =
+            (1u << (int)BiomeId.Grassland) |
+            (1u << (int)BiomeId.Jungle) |
+            (1u << (int)BiomeId.Desert) |
+            (1u << (int)BiomeId.Snow) |
+            (1u << (int)BiomeId.Swamp) |
+            (1u << (int)BiomeId.RockyHighlands);
+
+        // Grid dimensions in 2x2 tiles (each 2x2 tile is 2.0 x 2.0 TaleSpire units)
+        public int GridWidth2x2 = 24;
+        public int GridDepth2x2 = 24;
+        public int Seed = 1337;
+
+        // Relief & Perlin Noise parameters
+        public ReliefProfile Profile = ReliefProfile.RollingHills;
+        public float NoiseScale = 16f;
+        public int Octaves = 4;
+        public float Persistence = 0.50f;
+        public float Lacunarity = 2.00f;
+        public float DomainWarpStrength = 0.35f;
+
+        // Vertical shaping (1 step = 0.5 world units = thickness of one 2x2 surface floor tile)
+        public int MaxElevationSteps = 10;
+        public float ElevationCurvePower = 1.15f;
+        public int TerraceSteps = 0;
+        public bool FillVerticalGaps = true;
+        public int MaxColumnStackCap = 6;
+
+        // Water level in lowlands
+        public bool EnableWaterLevel = false;
+        public int WaterLevelStep = 1;
+
+        // Tile orientation randomization
+        public bool RandomizeTileRotation = true;
+
+        // Biome selection & blending
+        public BiomeBlendMode BlendMode = BiomeBlendMode.DualPerlinPatches;
+        public BiomeId PrimaryBiome = BiomeId.Grassland;
+        public BiomeId SecondaryBiome = BiomeId.RockyHighlands;
+        public float BiomeNoiseScale = 14f;
+        public float BiomeMixBalance = 0.42f;
+        public float BiomeTransitionSharpness = 0.35f;
+        public float GradientAngleDegrees = 45f;
+        public uint MultiBiomeEnabledMask = DefaultMultiBiomeMask;
+
+        // Placement coordinates
+        public bool PlaceAtCameraCenter = true;
+        public float CustomOriginX = 0f;
+        public float CustomOriginY = 0f;
+        public float CustomOriginZ = 0f;
+        public bool ClearTargetAreaBeforePlace = false;
+
+        public int WorldWidthUnits => GridWidth2x2 * 2;
+        public int WorldDepthUnits => GridDepth2x2 * 2;
+        public float MaxWorldHeightUnits => MaxElevationSteps * 0.5f;
+
+        public void ClampAndValidate()
+        {
+            GridWidth2x2 = Math.Clamp(GridWidth2x2, 4, 64);
+            GridDepth2x2 = Math.Clamp(GridDepth2x2, 4, 64);
+
+            NoiseScale = PerlinNoise2D.Clamp(NoiseScale, 3f, 80f);
+            Octaves = Math.Clamp(Octaves, 1, 6);
+            Persistence = PerlinNoise2D.Clamp(Persistence, 0.15f, 0.85f);
+            Lacunarity = PerlinNoise2D.Clamp(Lacunarity, 1.25f, 3.50f);
+            DomainWarpStrength = PerlinNoise2D.Clamp(DomainWarpStrength, 0f, 1.50f);
+
+            MaxElevationSteps = Math.Clamp(MaxElevationSteps, 0, 32);
+            ElevationCurvePower = PerlinNoise2D.Clamp(ElevationCurvePower, 0.35f, 3.00f);
+            TerraceSteps = Math.Clamp(TerraceSteps, 0, 16);
+            MaxColumnStackCap = Math.Clamp(MaxColumnStackCap, 1, 16);
+
+            WaterLevelStep = Math.Clamp(WaterLevelStep, 0, Math.Max(0, MaxElevationSteps));
+
+            BiomeNoiseScale = PerlinNoise2D.Clamp(BiomeNoiseScale, 3f, 80f);
+            BiomeMixBalance = PerlinNoise2D.Clamp01(BiomeMixBalance);
+            BiomeTransitionSharpness = PerlinNoise2D.Clamp01(BiomeTransitionSharpness);
+            GradientAngleDegrees = ((GradientAngleDegrees % 360f) + 360f) % 360f;
+
+            if (MultiBiomeEnabledMask == 0u)
+                MultiBiomeEnabledMask = DefaultMultiBiomeMask;
+        }
+
+        public bool IsBiomeEnabledInMultiMode(BiomeId id)
+        {
+            return (MultiBiomeEnabledMask & (1u << (int)id)) != 0u;
+        }
+
+        public void SetBiomeEnabledInMultiMode(BiomeId id, bool enabled)
+        {
+            uint bit = 1u << (int)id;
+            if (enabled)
+            {
+                MultiBiomeEnabledMask |= bit;
+            }
+            else
+            {
+                uint next = MultiBiomeEnabledMask & ~bit;
+                // Keep at least one biome active
+                if (next != 0u)
+                    MultiBiomeEnabledMask = next;
+            }
+        }
+
+        public void ApplyReliefPreset(ReliefProfile profile)
+        {
+            Profile = profile;
+            switch (profile)
+            {
+                case ReliefProfile.Plains:
+                    NoiseScale = 22f;
+                    Octaves = 3;
+                    Persistence = 0.42f;
+                    Lacunarity = 2.0f;
+                    DomainWarpStrength = 0.20f;
+                    MaxElevationSteps = 4;
+                    ElevationCurvePower = 1.35f;
+                    TerraceSteps = 0;
+                    break;
+
+                case ReliefProfile.RollingHills:
+                    NoiseScale = 16f;
+                    Octaves = 4;
+                    Persistence = 0.50f;
+                    Lacunarity = 2.0f;
+                    DomainWarpStrength = 0.35f;
+                    MaxElevationSteps = 10;
+                    ElevationCurvePower = 1.15f;
+                    TerraceSteps = 0;
+                    break;
+
+                case ReliefProfile.MountainRidges:
+                    NoiseScale = 18f;
+                    Octaves = 5;
+                    Persistence = 0.55f;
+                    Lacunarity = 2.15f;
+                    DomainWarpStrength = 0.45f;
+                    MaxElevationSteps = 20;
+                    ElevationCurvePower = 1.30f;
+                    TerraceSteps = 0;
+                    break;
+
+                case ReliefProfile.TerracedPlateau:
+                    NoiseScale = 20f;
+                    Octaves = 3;
+                    Persistence = 0.45f;
+                    Lacunarity = 2.0f;
+                    DomainWarpStrength = 0.30f;
+                    MaxElevationSteps = 14;
+                    ElevationCurvePower = 0.80f;
+                    TerraceSteps = 5;
+                    break;
+
+                case ReliefProfile.ValleyCanyon:
+                    NoiseScale = 16f;
+                    Octaves = 4;
+                    Persistence = 0.50f;
+                    Lacunarity = 2.0f;
+                    DomainWarpStrength = 0.40f;
+                    MaxElevationSteps = 16;
+                    ElevationCurvePower = 1.10f;
+                    TerraceSteps = 0;
+                    break;
+
+                case ReliefProfile.Island:
+                    NoiseScale = 15f;
+                    Octaves = 4;
+                    Persistence = 0.52f;
+                    Lacunarity = 2.05f;
+                    DomainWarpStrength = 0.35f;
+                    MaxElevationSteps = 12;
+                    ElevationCurvePower = 1.10f;
+                    TerraceSteps = 0;
+                    EnableWaterLevel = true;
+                    WaterLevelStep = 1;
+                    break;
+            }
+            ClampAndValidate();
+        }
+
+        public static string GetReliefProfileNameRu(ReliefProfile profile)
+        {
+            switch (profile)
+            {
+                case ReliefProfile.Plains: return "Равнина";
+                case ReliefProfile.RollingHills: return "Холмы";
+                case ReliefProfile.MountainRidges: return "Горы и Хребты";
+                case ReliefProfile.TerracedPlateau: return "Плато и Террасы";
+                case ReliefProfile.ValleyCanyon: return "Долина / Каньон";
+                case ReliefProfile.Island: return "Остров";
+                default: return profile.ToString();
+            }
+        }
+
+        public static string GetBlendModeNameRu(BiomeBlendMode mode)
+        {
+            switch (mode)
+            {
+                case BiomeBlendMode.SingleBiome: return "Один биом";
+                case BiomeBlendMode.DualPerlinPatches: return "2 биома: Пятна Перлина";
+                case BiomeBlendMode.DualElevation: return "2 биома: По высоте";
+                case BiomeBlendMode.DualGradient: return "2 биома: Градиент / Фронт";
+                case BiomeBlendMode.DualRadial: return "2 биома: Оазис / От центра";
+                case BiomeBlendMode.MultiBiomeClimate: return "Мульти-биом (Климат)";
+                default: return mode.ToString();
+            }
+        }
+    }
+}
