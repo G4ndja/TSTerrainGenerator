@@ -39,9 +39,10 @@ namespace TSTerrainGenerator.Core
         public const int MaxGridSize2x2 = 128; // 128x128 2x2 tiles = 256x256 standard 1x1 tiles
         public const int RecommendedMaxPropsPerCell = 3;
 
-        // Default Multi-Biome mask: Grassland, Jungle, Desert, Snow, Swamp, RockyHighlands
+        // Default Multi-Biome mask: Grassland, Forest, Jungle, Desert, Snow, Swamp, RockyHighlands
         public const uint DefaultMultiBiomeMask =
             (1u << (int)BiomeId.Grassland) |
+            (1u << (int)BiomeId.Forest) |
             (1u << (int)BiomeId.Jungle) |
             (1u << (int)BiomeId.Desert) |
             (1u << (int)BiomeId.Snow) |
@@ -104,7 +105,7 @@ namespace TSTerrainGenerator.Core
         // Procedural & painted medieval props (pure Medieval Fantasy pack)
         public bool EnableProps = true;
         public int MaxPropsPerCell = RecommendedMaxPropsPerCell; // 0..8, default 3 (e.g. 1 tree + 2 flora/rocks)
-        public float PropGlobalDensity = 0.55f;                  // 0..1
+        public float PropGlobalDensity = 0.42f;                  // 0..1 (calmer default ~10-15k props at 256x256)
         public float TreesPerCell = 0.30f;                       // 0..4
         public float GrassPerCell = 0.85f;                       // 0..4
         public float RocksPerCell = 0.25f;                       // 0..4
@@ -118,7 +119,7 @@ namespace TSTerrainGenerator.Core
         public float CustomOriginX = 0f;
         public float CustomOriginY = 0f;
         public float CustomOriginZ = 0f;
-        public bool ClearTargetAreaBeforePlace = false;
+        public bool ClearTargetAreaBeforePlace = true;
 
         public int WorldWidthUnits => GridWidth2x2 * 2;
         public int WorldDepthUnits => GridDepth2x2 * 2;
@@ -150,6 +151,11 @@ namespace TSTerrainGenerator.Core
 
             if (MultiBiomeEnabledMask == 0u)
                 MultiBiomeEnabledMask = DefaultMultiBiomeMask;
+
+            if (!Enum.IsDefined(typeof(BiomeId), PrimaryBiome))
+                PrimaryBiome = BiomeId.Grassland;
+            if (!Enum.IsDefined(typeof(BiomeId), SecondaryBiome))
+                SecondaryBiome = BiomeId.RockyHighlands;
 
             RoadWidthCells = Math.Clamp(RoadWidthCells, 1, 3);
             RoadElevationOffsetSteps = Math.Clamp(RoadElevationOffsetSteps, -4, 4);
@@ -298,7 +304,7 @@ namespace TSTerrainGenerator.Core
                 case 1: // Стандарт <= 3
                     EnableProps = true;
                     MaxPropsPerCell = RecommendedMaxPropsPerCell;
-                    PropGlobalDensity = 0.55f;
+                    PropGlobalDensity = 0.42f;
                     TreesPerCell = 0.30f;
                     GrassPerCell = 0.85f;
                     RocksPerCell = 0.25f;

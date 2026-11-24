@@ -13,7 +13,8 @@ namespace TSTerrainGenerator.Core
         RockyHighlands = 5,
         Volcanic = 6,
         AncientRuins = 7,
-        Aberration = 8
+        Aberration = 8,
+        Forest = 9
     }
 
     public readonly struct RgbColor
@@ -121,11 +122,15 @@ namespace TSTerrainGenerator.Core
     }
 
     /// <summary>
-    /// Catalog of verified built-in 2x2 surface tiles from TaleSpire's content packs, grouped into 9 biomes.
+    /// Catalog of verified built-in 2x2 surface tiles from TaleSpire's content packs, grouped into 10 biomes.
     /// Every tile in this catalog has a 2x2 footprint (m_Extent.x = 1.0, m_Extent.z = 1.0) and flat floor thickness (0.5u).
     /// </summary>
     public static class BiomeCatalog
     {
+        public const int BiomeCount = 10;
+
+        public static bool IsValidBiomeId(int rawId) => rawId >= 0 && rawId < BiomeCount;
+
         public static readonly SurfaceTile2x2Def WaterTile2x2 = new SurfaceTile2x2Def(
             "798bcc88-cb34-49e6-8a9a-ee98c5721467",
             "tempWater2x2",
@@ -177,6 +182,55 @@ namespace TSTerrainGenerator.Core
                         minElevationNorm: 0.0f,
                         maxElevationNorm: 0.70f,
                         new RgbColor(124, 98, 66))
+                }),
+
+            new BiomeDefinition(
+                BiomeId.Forest,
+                "Лес",
+                "Лес",
+                "Тёмная лесная подстилка, густой травяной покров, влажный мох и земляные проталины (2x2).",
+                new RgbColor(34, 98, 52),
+                idealTemperature: 0.44f,
+                idealMoisture: 0.68f,
+                idealElevation: 0.46f,
+                new[]
+                {
+                    new SurfaceTile2x2Def(
+                        "01c3a210-94fb-449f-8c47-993eda3e7126",
+                        "Grass - Lush",
+                        "Лесная трава (2x2)",
+                        BiomeId.Forest,
+                        weight: 0.64f,
+                        minElevationNorm: 0.0f,
+                        maxElevationNorm: 1.0f,
+                        new RgbColor(48, 118, 56)),
+                    new SurfaceTile2x2Def(
+                        "2a50b735-3621-4880-9e88-11a6fff656c2",
+                        "Jungle floor 2x2 01",
+                        "Лесная подстилка (2x2)",
+                        BiomeId.Forest,
+                        weight: 0.20f,
+                        minElevationNorm: 0.0f,
+                        maxElevationNorm: 1.0f,
+                        new RgbColor(36, 102, 52)),
+                    new SurfaceTile2x2Def(
+                        "126e3c30-8188-4bd0-9288-493ea00679c3",
+                        "Swamp floor 2x2",
+                        "Влажный мшистый грунт (2x2)",
+                        BiomeId.Forest,
+                        weight: 0.08f,
+                        minElevationNorm: 0.0f,
+                        maxElevationNorm: 0.45f,
+                        new RgbColor(56, 86, 52)),
+                    new SurfaceTile2x2Def(
+                        "d52cfe32-67b6-4717-a2cf-e59a44822f17",
+                        "Tilled Earth",
+                        "Лесная земля (2x2)",
+                        BiomeId.Forest,
+                        weight: 0.08f,
+                        minElevationNorm: 0.0f,
+                        maxElevationNorm: 0.55f,
+                        new RgbColor(102, 80, 54))
                 }),
 
             new BiomeDefinition(

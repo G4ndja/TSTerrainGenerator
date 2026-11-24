@@ -226,12 +226,13 @@ namespace TSTerrainGenerator.UI
 
         /// <summary>
         /// Resolves the canonical brush ring tint color for any PaintToolMode,
-        /// including vivid cyan-blue for Water and category preview colors for Props.
+        /// including distinct cyan/blue/deep-blue tints per WaterBrushType and category preview colors for Props.
         /// </summary>
         public static Color GetToolBrushColor(
             PaintToolMode mode,
             BiomeId selectedBiome = BiomeId.Grassland,
-            PropCategory selectedPropCategory = PropCategory.AllBiome)
+            PropCategory selectedPropCategory = PropCategory.AllBiome,
+            WaterBrushType selectedWaterType = WaterBrushType.River)
         {
             switch (mode)
             {
@@ -247,7 +248,14 @@ namespace TSTerrainGenerator.UI
                 case PaintToolMode.BiomeErase: return new Color(0.86f, 0.88f, 0.94f, 1f);
                 case PaintToolMode.RoadPaint: return UiTheme.Gold;
                 case PaintToolMode.RoadErase: return new Color(0.96f, 0.38f, 0.38f, 1f);
-                case PaintToolMode.WaterPaint: return new Color(0.20f, 0.80f, 1.00f, 1f);
+                case PaintToolMode.WaterPaint:
+                    switch (selectedWaterType)
+                    {
+                        case WaterBrushType.Stream: return new Color(0.44f, 0.92f, 1.00f, 1f);
+                        case WaterBrushType.Lake: return new Color(0.16f, 0.48f, 0.96f, 1f);
+                        case WaterBrushType.River:
+                        default: return new Color(0.20f, 0.74f, 1.00f, 1f);
+                    }
                 case PaintToolMode.WaterErase: return new Color(0.95f, 0.72f, 0.40f, 1f);
                 case PaintToolMode.PropPaint:
                 {

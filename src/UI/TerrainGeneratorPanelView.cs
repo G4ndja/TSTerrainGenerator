@@ -147,6 +147,9 @@ namespace TSTerrainGenerator.UI
         private TMP_InputField _coordYInput;
         private TMP_InputField _coordZInput;
         private StyledButton _clearBeforePlaceToggleBtn;
+        private TextMeshProUGUI _liveAssetBudgetLabel;
+        private int _lastObservedLiveAssets = -1;
+        private bool _wasPendingChunks;
 
         public void Initialize(
             TerrainGenSettings settings,
@@ -222,7 +225,32 @@ namespace TSTerrainGenerator.UI
             EnsureResultUpToDate();
 
             bool ok = TaleSpireTerrainBridge.TryPlaceTerrainOnBoard(_currentResult, _settings, _logger, out message);
-            SetStatus(message, ok ? UiTheme.Emerald : UiTheme.Amber);
+            RefreshLiveAssetBudgetLabel();
+
+            if (ok)
+            {
+                int live = TaleSpireTerrainBridge.EstimatedLiveAssets;
+                if (live >= TaleSpireTerrainBridge.HardLiveAssetSafetyLimit)
+                {
+                    SetStatus($"{message} ⚠ На доске ~{live:N0} об. — очистите старый ландшафт!", new Color(1.0f, 0.44f, 0.36f, 1f));
+                }
+                else if (live >= TaleSpireTerrainBridge.SoftLiveAssetWarningThreshold)
+                {
+                    SetStatus($"{message} ⚠ На доске ~{live:N0} об. — рекомендуется очистка.", UiTheme.Amber);
+                }
+                else
+                {
+                    SetStatus(message, UiTheme.Emerald);
+                }
+            }
+            else
+            {
+                Color errCol = TaleSpireTerrainBridge.EstimatedLiveAssets >= TaleSpireTerrainBridge.HardLiveAssetSafetyLimit
+                    ? new Color(1.0f, 0.44f, 0.36f, 1f)
+                    : UiTheme.Amber;
+                SetStatus(message, errCol);
+            }
+
             return ok;
         }
 
@@ -232,6 +260,26 @@ namespace TSTerrainGenerator.UI
             {
                 _previewDirty = false;
                 RebuildTerrainAndPreviewImmediate();
+            }
+
+            int liveNow = TaleSpireTerrainBridge.EstimatedLiveAssets;
+            bool pendingNow = TaleSpireTerrainBridge.HasPendingChunks;
+            if (liveNow != _lastObservedLiveAssets || pendingNow != _wasPendingChunks)
+            {
+                bool finishedPasting = _wasPendingChunks && !pendingNow;
+                _lastObservedLiveAssets = liveNow;
+                _wasPendingChunks = pendingNow;
+                RefreshLiveAssetBudgetLabel();
+
+                if (finishedPasting && liveNow >= TaleSpireTerrainBridge.SoftLiveAssetWarningThreshold)
+                {
+                    Color warnCol = liveNow >= TaleSpireTerrainBridge.HardLiveAssetSafetyLimit
+                        ? new Color(1.0f, 0.44f, 0.36f, 1f)
+                        : UiTheme.Amber;
+                    SetStatus(
+                        $"⚠ На доске ~{liveNow:N0} об. — очистите старый ландшафт (🗑 Сброс) перед новой генерацией.",
+                        warnCol);
+                }
             }
         }
 
@@ -1116,7 +1164,7 @@ namespace TSTerrainGenerator.UI
             CreateMultiBiomePresetButton(
                 multiPresetsRow,
                 "Север",
-                (1u << (int)BiomeId.Snow) | (1u << (int)BiomeId.RockyHighlands) | (1u << (int)BiomeId.Grassland));
+                (1u << (int)BiomeId.Snow) | (1u << (int)BiomeId.Forest) | (1u << (int)BiomeId.RockyHighlands) | (1u << (int)BiomeId.Grassland));
             CreateMultiBiomePresetButton(
                 multiPresetsRow,
                 "Тропики",
@@ -1852,18 +1900,31 @@ namespace TSTerrainGenerator.UI
 
             _clearBeforePlaceToggleBtn = UiFactory.CreateButton(
                 originCard,
-                "[ ] Очищать целевую область перед постройкой",
-                UiTheme.BtnSubtle,
-                UiTheme.TextSecondary,
+                "[✓] Очищать старый ландшафт перед постройкой",
+                UiTheme.BtnActiveTab,
+                UiTheme.Gold,
                 11f,
                 () =>
                 {
                     _settings.ClearTargetAreaBeforePlace = !_settings.ClearTargetAreaBeforePlace;
                     SyncPlacementControls();
+                    _onSaveSettings?.Invoke();
                 },
                 false,
-                TextAlignmentOptions.MidlineLeft);
+                TextAlignmentOptions.MidlineLeft,
+                "ClearBeforePlaceToggleBtn");
             UiFactory.FixHeight(_clearBeforePlaceToggleBtn.GameObject, 24f);
+
+            _liveAssetBudgetLabel = UiFactory.CreateLabel(
+                originCard,
+                "На доске (сессия): ~0 об. (безопасный лимит ≤120 000)",
+                10f,
+                UiTheme.TextMuted,
+                false,
+                TextAlignmentOptions.TopLeft,
+                true,
+                "LiveAssetBudgetLabel");
+            UiFactory.FixHeight(_liveAssetBudgetLabel.gameObject, 26f);
         }
 
         private TMP_InputField CreateCoordInput(Transform parent, string axisLabel, Action<float> onParsed)
@@ -1908,11 +1969,12 @@ namespace TSTerrainGenerator.UI
             var allBiomes = BiomeCatalog.AllBiomes;
             RectTransform currentRow = null;
 
+            // 2-column × 5-row grid cleanly fits all 10 biomes (with Луга and Лес side-by-side at top)
             for (int i = 0; i < allBiomes.Count; i++)
             {
-                if (i % 3 == 0)
+                if (i % 2 == 0)
                 {
-                    currentRow = UiFactory.CreateRect($"BiomeRow_{i / 3}", parent);
+                    currentRow = UiFactory.CreateRect($"BiomeRow_{i / 2}", parent);
                     UiFactory.AddHorizontalLayout(currentRow.gameObject, 4f, null, TextAnchor.MiddleLeft, true, false);
                     UiFactory.FixHeight(currentRow.gameObject, 24f);
                 }
@@ -2355,7 +2417,7 @@ namespace TSTerrainGenerator.UI
                 matched = 0;
             }
             else if (_settings.MaxPropsPerCell == TerrainGenSettings.RecommendedMaxPropsPerCell &&
-                     Mathf.Abs(_settings.PropGlobalDensity - 0.55f) < 0.03f &&
+                     Mathf.Abs(_settings.PropGlobalDensity - 0.42f) < 0.03f &&
                      Mathf.Abs(_settings.TreesPerCell - 0.30f) < 0.03f)
             {
                 matched = 1;
@@ -2410,9 +2472,43 @@ namespace TSTerrainGenerator.UI
             if (_clearBeforePlaceToggleBtn != null)
             {
                 _clearBeforePlaceToggleBtn.Label.text = _settings.ClearTargetAreaBeforePlace
-                    ? "[✓] Очищать целевую область перед постройкой"
-                    : "[ ] Не очищать область перед постройкой";
+                    ? "[✓] Очищать старый ландшафт перед постройкой"
+                    : "[ ] Не очищать старый ландшафт (риск лимита GPU)";
                 HighlightToggleBtn(_clearBeforePlaceToggleBtn, _settings.ClearTargetAreaBeforePlace);
+            }
+
+            RefreshLiveAssetBudgetLabel();
+        }
+
+        private void RefreshLiveAssetBudgetLabel()
+        {
+            if (_liveAssetBudgetLabel == null)
+                return;
+
+            int live = TaleSpireTerrainBridge.EstimatedLiveAssets;
+            int soft = TaleSpireTerrainBridge.SoftLiveAssetWarningThreshold;
+            int hard = TaleSpireTerrainBridge.HardLiveAssetSafetyLimit;
+
+            if (live >= hard)
+            {
+                _liveAssetBudgetLabel.font = UiTheme.BoldFont;
+                _liveAssetBudgetLabel.color = new Color(1.0f, 0.44f, 0.36f, 1f);
+                _liveAssetBudgetLabel.text =
+                    $"⚠ ЛИМИТ GPU (~{live:N0} / {hard:N0} об.) — очистите старый ландшафт (🗑 Сброс)!";
+            }
+            else if (live >= soft)
+            {
+                _liveAssetBudgetLabel.font = UiTheme.BoldFont;
+                _liveAssetBudgetLabel.color = UiTheme.Amber;
+                _liveAssetBudgetLabel.text =
+                    $"⚠ На доске ~{live:N0} об. — рекомендуется очистить старый ландшафт перед генерацией.";
+            }
+            else
+            {
+                _liveAssetBudgetLabel.font = UiTheme.RegularFont;
+                _liveAssetBudgetLabel.color = UiTheme.TextMuted;
+                _liveAssetBudgetLabel.text =
+                    $"На доске (сессия): ~{live:N0} об. (безопасный лимит ≤{hard:N0})";
             }
         }
 
@@ -2592,10 +2688,31 @@ namespace TSTerrainGenerator.UI
 
         private void UpdateBoardStatusIfIdle()
         {
-            if (TaleSpireTerrainBridge.IsInBoardAndGm(out string msg))
-                SetStatus(msg, UiTheme.TextSecondary);
-            else
+            RefreshLiveAssetBudgetLabel();
+
+            if (!TaleSpireTerrainBridge.IsInBoardAndGm(out string msg))
+            {
                 SetStatus(msg, UiTheme.Amber);
+                return;
+            }
+
+            int live = TaleSpireTerrainBridge.EstimatedLiveAssets;
+            if (live >= TaleSpireTerrainBridge.HardLiveAssetSafetyLimit)
+            {
+                SetStatus(
+                    $"⚠ На доске ~{live:N0} об. — очистите старый ландшафт (🗑 Сброс) перед новой генерацией!",
+                    new Color(1.0f, 0.44f, 0.36f, 1f));
+            }
+            else if (live >= TaleSpireTerrainBridge.SoftLiveAssetWarningThreshold)
+            {
+                SetStatus(
+                    $"⚠ На доске ~{live:N0} об. — рекомендуется очистить старый ландшафт.",
+                    UiTheme.Amber);
+            }
+            else
+            {
+                SetStatus(msg, UiTheme.TextSecondary);
+            }
         }
 
         public void SetStatus(string text, Color color)
@@ -2656,6 +2773,7 @@ namespace TSTerrainGenerator.UI
                 SetStatus(msg, UiTheme.TextPrimary);
             else
                 SetStatus(msg, UiTheme.Amber);
+            RefreshLiveAssetBudgetLabel();
         }
 
         private void HandleClearLastAreaClicked()
@@ -2664,6 +2782,7 @@ namespace TSTerrainGenerator.UI
                 SetStatus(msg, UiTheme.Gold);
             else
                 SetStatus(msg, UiTheme.Amber);
+            RefreshLiveAssetBudgetLabel();
         }
     }
 }

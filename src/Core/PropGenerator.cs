@@ -20,13 +20,16 @@ namespace TSTerrainGenerator.Core
     /// Procedural and brush-painted biome prop scatter engine for TaleSpire 2x2 terrain.
     /// Places verified Medieval Fantasy props flush on 2x2 tile top surfaces with exact 0.01u XZ placement,
     /// 24-angle (15-degree) rotation, natural Perlin clustering, strict per-cell object caps,
-    /// road/slope avoidance, water lily pads, and shoreline reeds/rocks.
+    /// wide-rock flatness enforcement, road/slope avoidance, strict water-body flora separation
+    /// (NO lilies on Rivers/Streams; lilies on calm Lakes & Swamp water), and water-kind-specific shorelines.
     /// </summary>
     public static class PropGenerator
     {
         private const float CellMinInset = 0.22f;
         private const float CellMaxInset = 1.78f;
-        private const float LargePropMaxJitter = 0.45f;
+        private const float WideRockFootprintThreshold = 0.85f;
+        private const float WideRockMaxJitter = 0.25f;
+        private const float LargePropMaxJitter = 0.42f;
         private const float SmallPropMaxJitter = 0.76f;
 
         private static readonly int[] OrthoDx = { 0, 1, 0, -1 };
@@ -90,9 +93,11 @@ namespace TSTerrainGenerator.Core
                     if (settings.PropsAvoidRoads && cell.IsRoad)
                         continue;
 
-                    // 3. Neighbor inspection: max orthogonal slope & shoreline detection
+                    // 3. Neighbor inspection: max orthogonal slope, adjacent water kind, and near-land detection
                     int maxOrthoDelta = 0;
-                    bool isShoreline = false;
+                    WaterBodyKind adjacentWaterKind = WaterBodyKind.None;
+                    bool isNearLand = false;
+
                     for (int dir = 0; dir < 4; dir++)
                     {
                         int nx = gx + OrthoDx[dir];
@@ -106,23 +111,41 @@ namespace TSTerrainGenerator.Core
                             maxOrthoDelta = delta;
 
                         if (nb.IsWater)
-                            isShoreline = true;
+                            adjacentWaterKind = PickPrimaryWaterKind(adjacentWaterKind, nb.WaterKind);
+                        else
+                            isNearLand = true;
                     }
 
+                    bool isShoreline = adjacentWaterKind != WaterBodyKind.None;
                     bool isSteep = settings.PropsAvoidSteepSlopes && maxOrthoDelta >= 3;
+                    bool allowWideRocks = maxOrthoDelta <= 1;
                     float surfaceTopY = (cell.ElevationStep + 1) * TerrainGenerationResult.TileStepHeightUnits;
 
                     int cellPlacedCount = 0;
                     int cellLargeCount = 0;
                     byte dominantPreviewCat = 0;
 
-                    // 4. Water cells: ONLY AllowOnWater props (lily pads / water flowers on calm water)
+                    // 4. Water cells: STRICT separation by WaterBodyKind
                     if (cell.IsWater)
                     {
-                        // Skip waterfalls/steep water drops
+                        // STRICT FLORA RULE: Flowing water (River & Stream) gets ZERO lily pads / flowers!
+                        if (cell.WaterKind == WaterBodyKind.River || cell.WaterKind == WaterBodyKind.Stream)
+                            continue;
+
+                        // Skip waterfalls / vertical water transitions
                         if (maxOrthoDelta >= 1)
                             continue;
 
+                        // Natural global water: ONLY allow lilies in Swamp (or calm Jungle shoreline)
+                        if (cell.WaterKind == WaterBodyKind.Natural)
+                        {
+                            bool allowNaturalLilies = cell.ResolvedBiome == BiomeId.Swamp ||
+                                                      (cell.ResolvedBiome == BiomeId.Jungle && isNearLand);
+                            if (!allowNaturalLilies)
+                                continue;
+                        }
+
+                        // Lake (WaterBodyKind.Lake) and eligible Swamp/Jungle Natural water: calm lily pads & flowers
                         var waterPool = PropCatalog.GetWaterProps(PropCategory.Grass);
                         if (waterPool.Count == 0)
                             continue;
@@ -131,15 +154,19 @@ namespace TSTerrainGenerator.Core
                         int waterCap = Math.Min(maxPerCell, 2);
                         if (propMask >= TerrainPaintOverlay.PropMaskAllBiome)
                         {
-                            // User explicitly painted props on water: allow lily pads up to maxPerCell
                             expectedWater = 0.65f + paintDensity * 1.45f;
                             waterCap = maxPerCell;
                         }
                         else
                         {
-                            float calmFactor = cell.ResolvedBiome == BiomeId.Swamp ? 0.34f : (cell.IsManualWater ? 0.20f : 0.12f);
+                            float calmFactor;
+                            if (cell.WaterKind == WaterBodyKind.Lake)
+                                calmFactor = isNearLand ? 0.34f : 0.14f;
+                            else
+                                calmFactor = cell.ResolvedBiome == BiomeId.Swamp ? 0.28f : 0.16f;
+
                             float patch = floraNoise.SampleFbm01(gx, gz, 8f, 2, 0.5f, 2.0f);
-                            float cluster = PerlinNoise2D.SmoothStep(0.38f, 0.85f, patch) * 1.6f;
+                            float cluster = PerlinNoise2D.SmoothStep(0.36f, 0.84f, patch) * 1.6f;
                             expectedWater = settings.GrassPerCell * globalDensity * calmFactor * cluster;
                         }
 
@@ -148,7 +175,7 @@ namespace TSTerrainGenerator.Core
 
                         for (int k = 0; k < desired && cellPlacedCount < maxPerCell; k++)
                         {
-                            var chosen = PickWeightedProp(waterPool, allowLarge: true, settings.Seed, gx, gz, 220 + k * 17);
+                            var chosen = PickWeightedProp(waterPool, allowLarge: true, allowWideRocks: true, settings.Seed, gx, gz, 220 + k * 17);
                             if (chosen == null || !chosen.AllowOnWater)
                                 continue;
 
@@ -189,8 +216,8 @@ namespace TSTerrainGenerator.Core
 
                     if (isShoreline)
                     {
-                        expGrass *= 1.35f;
-                        expRocks *= 1.15f;
+                        expGrass *= adjacentWaterKind == WaterBodyKind.Stream ? 1.25f : 1.40f;
+                        expRocks *= adjacentWaterKind == WaterBodyKind.Stream ? 1.30f : 1.15f;
                     }
 
                     // Apply painted PropPaint boost
@@ -256,7 +283,9 @@ namespace TSTerrainGenerator.Core
                             continue;
 
                         var biomePool = PropCatalog.GetPropsForBiome(cell.ResolvedBiome, cat);
-                        var shorePool = isShoreline ? PropCatalog.GetShorelineProps(cell.ResolvedBiome, cat) : null;
+                        var shorePool = isShoreline
+                            ? PropCatalog.GetShorelinePropsForWaterKind(cell.ResolvedBiome, adjacentWaterKind, cat)
+                            : null;
                         if (biomePool.Count == 0 && (shorePool == null || shorePool.Count == 0))
                             continue;
 
@@ -265,12 +294,12 @@ namespace TSTerrainGenerator.Core
                             bool allowLarge = cellLargeCount < maxLargePerCell;
                             IReadOnlyList<PropDef> pool = biomePool;
                             if (shorePool != null && shorePool.Count > 0 &&
-                                (biomePool.Count == 0 || PerlinNoise2D.Hash01(settings.Seed, gx, gz, catSalt + 13 + k * 7) < 0.58f))
+                                (biomePool.Count == 0 || PerlinNoise2D.Hash01(settings.Seed, gx, gz, catSalt + 13 + k * 7) < 0.60f))
                             {
                                 pool = shorePool;
                             }
 
-                            var chosen = PickWeightedProp(pool, allowLarge, settings.Seed, gx, gz, catSalt + 29 + k * 23);
+                            var chosen = PickWeightedProp(pool, allowLarge, allowWideRocks, settings.Seed, gx, gz, catSalt + 29 + k * 23);
                             if (chosen == null)
                                 continue;
 
@@ -307,6 +336,16 @@ namespace TSTerrainGenerator.Core
             result.UniquePropAssetCount = uniquePropGuids.Count;
         }
 
+        private static WaterBodyKind PickPrimaryWaterKind(WaterBodyKind current, WaterBodyKind candidate)
+        {
+            if (candidate == WaterBodyKind.None)
+                return current;
+            if (current == WaterBodyKind.None)
+                return candidate;
+            // Priority: Lake > River > Stream > Natural
+            return (int)candidate > (int)current ? candidate : current;
+        }
+
         private static bool TryPlacePropInCell(
             PropDef prop,
             int gx,
@@ -324,7 +363,11 @@ namespace TSTerrainGenerator.Core
             if (placedCount >= 8)
                 return false;
 
-            float maxJitter = prop.IsLarge ? LargePropMaxJitter : SmallPropMaxJitter;
+            bool isWideRock = prop.Category == PropCategory.Rocks && prop.FootprintRadius >= WideRockFootprintThreshold;
+            float maxJitter = isWideRock
+                ? WideRockMaxJitter
+                : (prop.IsLarge ? LargePropMaxJitter : SmallPropMaxJitter);
+
             float cellOriginX = gx * TerrainGenerationResult.TileFootprintUnits;
             float cellOriginZ = gz * TerrainGenerationResult.TileFootprintUnits;
             float minWorldX = cellOriginX + CellMinInset;
@@ -392,6 +435,7 @@ namespace TSTerrainGenerator.Core
         private static PropDef PickWeightedProp(
             IReadOnlyList<PropDef> pool,
             bool allowLarge,
+            bool allowWideRocks,
             int seed,
             int gx,
             int gz,
@@ -405,6 +449,8 @@ namespace TSTerrainGenerator.Core
             {
                 var p = pool[i];
                 if (!allowLarge && p.IsLarge)
+                    continue;
+                if (!allowWideRocks && p.Category == PropCategory.Rocks && p.FootprintRadius >= WideRockFootprintThreshold)
                     continue;
                 totalWeight += Math.Max(0.01f, p.Weight);
             }
@@ -420,6 +466,8 @@ namespace TSTerrainGenerator.Core
             {
                 var p = pool[i];
                 if (!allowLarge && p.IsLarge)
+                    continue;
+                if (!allowWideRocks && p.Category == PropCategory.Rocks && p.FootprintRadius >= WideRockFootprintThreshold)
                     continue;
 
                 lastEligible = p;
@@ -470,7 +518,6 @@ namespace TSTerrainGenerator.Core
             if (current == 0)
                 return cand;
 
-            // Visual priority on map preview: Trees > Rocks > Debris > Grass
             int curPrio = CategoryPreviewPriority(current);
             int candPrio = CategoryPreviewPriority(cand);
             return candPrio > curPrio ? cand : current;
@@ -497,14 +544,20 @@ namespace TSTerrainGenerator.Core
         {
             switch (biome)
             {
+                case BiomeId.Grassland:
+                    // Open sunny meadow: flowers/ferns/bushes and only rare solitary trees
+                    trees = 0.25f; grass = 1.20f; rocks = 0.45f; debris = 0.55f;
+                    break;
+                case BiomeId.Forest:
+                    // Dense lush woodland: abundant trees, mushrooms, pinecones, logs & stumps
+                    trees = 1.65f; grass = 1.35f; rocks = 0.50f; debris = 1.25f;
+                    break;
                 case BiomeId.Jungle:
                     trees = 1.65f; grass = 1.55f; rocks = 0.60f; debris = 1.10f;
                     break;
-                case BiomeId.Grassland:
-                    trees = 0.85f; grass = 1.15f; rocks = 0.55f; debris = 0.75f;
-                    break;
                 case BiomeId.Swamp:
-                    trees = 1.10f; grass = 1.45f; rocks = 0.60f; debris = 1.20f;
+                    // Calmer, eerie, de-cluttered swamp (~0.72x overall)
+                    trees = 0.72f; grass = 0.75f; rocks = 0.50f; debris = 0.72f;
                     break;
                 case BiomeId.Desert:
                     trees = 0.45f; grass = 0.45f; rocks = 1.05f; debris = 0.90f;

@@ -18,6 +18,7 @@ namespace TSTerrainGenerator.Core
         public byte RotationCode;
         public bool IsWater;
         public bool IsManualWater;
+        public WaterBodyKind WaterKind;
         public int ColumnStackCount;
         public bool IsRoad;
         public bool IsManualRoad;
@@ -136,10 +137,22 @@ namespace TSTerrainGenerator.Core
                         RgbColor heightCol;
                         if (cell.IsWater)
                         {
-                            // Shade painted mountain streams/rivers by elevation so flow direction is readable
-                            heightCol = cell.IsManualWater
-                                ? RgbColor.Lerp(new RgbColor(36, 108, 188), new RgbColor(102, 194, 246), h)
-                                : new RgbColor(46, 118, 192);
+                            // Distinct water tones by WaterBodyKind on heightmap too
+                            switch (cell.WaterKind)
+                            {
+                                case WaterBodyKind.Stream:
+                                    heightCol = RgbColor.Lerp(new RgbColor(72, 168, 224), new RgbColor(138, 222, 255), h);
+                                    break;
+                                case WaterBodyKind.River:
+                                    heightCol = RgbColor.Lerp(new RgbColor(40, 126, 212), new RgbColor(86, 174, 242), h);
+                                    break;
+                                case WaterBodyKind.Lake:
+                                    heightCol = new RgbColor(30, 96, 174);
+                                    break;
+                                default:
+                                    heightCol = new RgbColor(46, 118, 192);
+                                    break;
+                            }
                         }
                         else
                         {
@@ -171,9 +184,10 @@ namespace TSTerrainGenerator.Core
                         }
                         else if (cell.IsWater)
                         {
+                            RgbColor waterMaskCol = GetWaterPreviewColor(cell.WaterKind, 0.5f);
                             maskCol = isWaterShoreEdge
-                                ? new RgbColor(74, 152, 220)
-                                : BiomeCatalog.WaterTile2x2.PreviewColor;
+                                ? RgbColor.Lerp(waterMaskCol, new RgbColor(126, 204, 244), 0.25f)
+                                : waterMaskCol;
                         }
                         else
                         {
@@ -198,11 +212,9 @@ namespace TSTerrainGenerator.Core
                     else if (cell.IsWater)
                     {
                         float h = (cell.ElevationStep - MinElevationStep) / (float)stepSpan;
-                        RgbColor waterCol = cell.IsManualWater
-                            ? RgbColor.Lerp(new RgbColor(42, 124, 198), new RgbColor(72, 168, 228), h * 0.65f)
-                            : BiomeCatalog.WaterTile2x2.PreviewColor;
+                        RgbColor waterCol = GetWaterPreviewColor(cell.WaterKind, h);
                         if (isWaterShoreEdge)
-                            waterCol = RgbColor.Lerp(waterCol, new RgbColor(118, 196, 238), 0.22f);
+                            waterCol = RgbColor.Lerp(waterCol, new RgbColor(128, 206, 244), cell.WaterKind == WaterBodyKind.Stream ? 0.16f : 0.22f);
                         baseCol = waterCol;
                     }
                     else
@@ -239,6 +251,22 @@ namespace TSTerrainGenerator.Core
             return pixels;
         }
 
+        private static RgbColor GetWaterPreviewColor(WaterBodyKind kind, float elevNorm01)
+        {
+            switch (kind)
+            {
+                case WaterBodyKind.Stream:
+                    return RgbColor.Lerp(new RgbColor(76, 178, 232), new RgbColor(112, 204, 246), elevNorm01 * 0.55f);
+                case WaterBodyKind.River:
+                    return RgbColor.Lerp(new RgbColor(42, 132, 220), new RgbColor(64, 156, 236), elevNorm01 * 0.45f);
+                case WaterBodyKind.Lake:
+                    return new RgbColor(32, 98, 178);
+                case WaterBodyKind.Natural:
+                default:
+                    return BiomeCatalog.WaterTile2x2.PreviewColor;
+            }
+        }
+
         private static RgbColor ApplyPropPreviewDot(RgbColor baseColor, PropCategory cat, byte count, float strengthScale)
         {
             RgbColor dotCol = PropCatalog.GetCategoryPreviewColor(cat);
@@ -261,6 +289,8 @@ namespace TSTerrainGenerator.Core
     /// </summary>
     public static class TerrainGeneratorEngine
     {
+        public static string GetWaterBodyKindNameRu(WaterBodyKind kind) => TerrainPaintOverlay.GetWaterBodyKindNameRu(kind);
+
         public static TerrainGenerationResult Generate(TerrainGenSettings settings, TerrainPaintOverlay overlay = null)
         {
             if (settings == null)
@@ -286,6 +316,7 @@ namespace TSTerrainGenerator.Core
             var stepFloat = new float[w, d];
             var waterMask = new bool[w, d];
             var isManualWater = new bool[w, d];
+            var manualWaterKind = new WaterBodyKind[w, d];
             var forcedDry = new bool[w, d];
             bool applyHeightOverlay = overlay != null && overlay.HasHeightEdits;
             bool applyBiomeOverlay = overlay != null && overlay.HasBiomeEdits;
@@ -336,6 +367,7 @@ namespace TSTerrainGenerator.Core
                     stepFloat,
                     waterMask,
                     isManualWater,
+                    manualWaterKind,
                     forcedDry,
                     w,
                     d);
@@ -375,6 +407,7 @@ namespace TSTerrainGenerator.Core
 
                     bool isWater = false;
                     bool cellManualWater = false;
+                    WaterBodyKind cellWaterKind = WaterBodyKind.None;
                     if (!isRoad)
                     {
                         if (forcedDry[gx, gz])
@@ -387,11 +420,13 @@ namespace TSTerrainGenerator.Core
                         {
                             isWater = true;
                             cellManualWater = true;
+                            cellWaterKind = manualWaterKind[gx, gz];
                         }
                         else if (settings.EnableWaterLevel && step <= settings.WaterLevelStep)
                         {
                             step = settings.WaterLevelStep;
                             isWater = true;
+                            cellWaterKind = WaterBodyKind.Natural;
                         }
                     }
 
@@ -427,7 +462,7 @@ namespace TSTerrainGenerator.Core
                     if (applyBiomeOverlay)
                     {
                         sbyte ovBiome = overlay.BiomeOverride[gx, gz];
-                        if (ovBiome >= 0 && ovBiome <= (sbyte)BiomeId.Aberration)
+                        if (BiomeCatalog.IsValidBiomeId(ovBiome))
                         {
                             resolvedBiome = (BiomeId)ovBiome;
                             secondaryBlendWeight = 0f;
@@ -484,6 +519,7 @@ namespace TSTerrainGenerator.Core
                         RotationCode = rotCode,
                         IsWater = isWater,
                         IsManualWater = cellManualWater,
+                        WaterKind = cellWaterKind,
                         ColumnStackCount = 1,
                         IsRoad = isRoad,
                         IsManualRoad = isManualRoad,
@@ -677,6 +713,7 @@ namespace TSTerrainGenerator.Core
             float[,] stepFloat,
             bool[,] waterMask,
             bool[,] isManualWater,
+            WaterBodyKind[,] manualWaterKind,
             bool[,] forcedDry,
             int w,
             int d)
@@ -772,6 +809,7 @@ namespace TSTerrainGenerator.Core
                         stepFloat[gx, gz] = lakeStep;
                         waterMask[gx, gz] = true;
                         isManualWater[gx, gz] = true;
+                        manualWaterKind[gx, gz] = WaterBodyKind.Lake;
                         bankSeeds.Add((gx, gz, m));
                         if (lakeStep > maxTargetStep)
                             maxTargetStep = lakeStep;
@@ -781,6 +819,7 @@ namespace TSTerrainGenerator.Core
                         stepFloat[gx, gz] = Math.Max(0f, stepFloat[gx, gz] - 1.0f);
                         waterMask[gx, gz] = true;
                         isManualWater[gx, gz] = true;
+                        manualWaterKind[gx, gz] = WaterBodyKind.Stream;
                         channelCells.Add((gx, gz));
                         bankSeeds.Add((gx, gz, m));
                     }
@@ -789,6 +828,7 @@ namespace TSTerrainGenerator.Core
                         stepFloat[gx, gz] = Math.Max(0f, stepFloat[gx, gz] - 2.0f);
                         waterMask[gx, gz] = true;
                         isManualWater[gx, gz] = true;
+                        manualWaterKind[gx, gz] = WaterBodyKind.River;
                         channelCells.Add((gx, gz));
                         bankSeeds.Add((gx, gz, m));
                     }

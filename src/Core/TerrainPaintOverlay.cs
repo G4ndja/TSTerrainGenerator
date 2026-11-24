@@ -10,6 +10,15 @@ namespace TSTerrainGenerator.Core
         Lake = 2
     }
 
+    public enum WaterBodyKind
+    {
+        None = 0,
+        Natural = 1,
+        Stream = 2,
+        River = 3,
+        Lake = 4
+    }
+
     public enum PaintToolMode
     {
         None = 0,
@@ -84,7 +93,7 @@ namespace TSTerrainGenerator.Core
         /// <summary>Accumulated smooth-brush influence mask in [0, 1] for inspection/diagnostics.</summary>
         public float[,] SmoothBlendMask { get; private set; }
 
-        /// <summary>Biome override per cell: -1 = procedural, 0..8 = (sbyte)BiomeId.</summary>
+        /// <summary>Biome override per cell: -1 = procedural, 0..9 = (sbyte)BiomeId.</summary>
         public sbyte[,] BiomeOverride { get; private set; }
 
         /// <summary>Manual road mask per cell: 0 = none (allow auto-road), 1 = painted road, 2 = explicitly erased road.</summary>
@@ -566,6 +575,19 @@ namespace TSTerrainGenerator.Core
                 case WaterBrushType.River: return "Река";
                 case WaterBrushType.Lake: return "Озеро";
                 default: return waterType.ToString();
+            }
+        }
+
+        public static string GetWaterBodyKindNameRu(WaterBodyKind kind)
+        {
+            switch (kind)
+            {
+                case WaterBodyKind.None: return "—";
+                case WaterBodyKind.Natural: return "Вода";
+                case WaterBodyKind.Stream: return "Ручей";
+                case WaterBodyKind.River: return "Река";
+                case WaterBodyKind.Lake: return "Озеро";
+                default: return kind.ToString();
             }
         }
 

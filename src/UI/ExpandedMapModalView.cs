@@ -770,7 +770,7 @@ namespace TSTerrainGenerator.UI
 
             var hintLbl = UiFactory.CreateLabel(
                 card,
-                "Ручей/Река прорезают русло по рельефу; Озеро фиксирует ровный уровень по точке клика.",
+                "Ручей (-1 сл.) и Река (-2 сл.): без кувшинок • Озеро: ровный уровень + кувшинки",
                 9.5f,
                 UiTheme.TextSecondary,
                 false,
@@ -792,12 +792,27 @@ namespace TSTerrainGenerator.UI
                 {
                     _activeWaterType = waterType;
                     SyncWaterTypeVisuals();
+                    UpdateToolAccentStrip(PaintToolMode.WaterPaint);
                     SetBrushRadius(defaultRadius);
+                    UpdateCanvasBrushPreview();
                 },
                 true,
                 TextAlignmentOptions.Center,
                 $"WaterTypeBtn_{waterType}");
             UiFactory.SetLayout(btn.GameObject, flexibleWidth: 1f, minHeight: 22f, preferredHeight: 22f, flexibleHeight: 0f);
+
+            var swatchRt = UiFactory.CreateRect("WaterSwatch", btn.GameObject.transform);
+            swatchRt.anchorMin = new Vector2(0f, 0f);
+            swatchRt.anchorMax = new Vector2(0f, 1f);
+            swatchRt.pivot = new Vector2(0f, 0.5f);
+            swatchRt.anchoredPosition = new Vector2(2f, 0f);
+            swatchRt.sizeDelta = new Vector2(3f, -6f);
+            UiFactory.AddBackground(
+                swatchRt.gameObject,
+                InteractiveMapCanvas.GetToolBrushColor(PaintToolMode.WaterPaint, _selectedPaintBiome, _selectedPropCategory, waterType),
+                false);
+            btn.Label.rectTransform.offsetMin = new Vector2(7f, 1f);
+
             _waterTypeButtons[waterType] = btn;
         }
 
@@ -805,7 +820,7 @@ namespace TSTerrainGenerator.UI
         {
             var biomeCard = UiFactory.CreateCard(parent, UiTheme.CardBg, 4f, new RectOffset(6, 6, 5, 5), "BiomeSwatchCard");
             _biomePickerCard = biomeCard.gameObject;
-            var biomeTitle = UiFactory.CreateLabel(biomeCard, "БИОМ КИСТИ (3×3)", 10.5f, UiTheme.Gold, true);
+            var biomeTitle = UiFactory.CreateLabel(biomeCard, $"БИОМ КИСТИ ({BiomeCatalog.AllBiomes.Count})", 10.5f, UiTheme.Gold, true);
             UiFactory.FixHeight(biomeTitle.gameObject, 14f);
 
             BuildCompactBiomeSwatchGrid(biomeCard);
@@ -827,11 +842,12 @@ namespace TSTerrainGenerator.UI
             var allBiomes = BiomeCatalog.AllBiomes;
             RectTransform currentRow = null;
 
+            // 2-column x 5-row grid cleanly fits all 10 biomes (with Луга and Лес side by side at top)
             for (int i = 0; i < allBiomes.Count; i++)
             {
-                if (i % 3 == 0)
+                if (i % 2 == 0)
                 {
-                    currentRow = UiFactory.CreateRect($"PaintBiomeRow_{i / 3}", parent);
+                    currentRow = UiFactory.CreateRect($"PaintBiomeRow_{i / 2}", parent);
                     UiFactory.AddHorizontalLayout(currentRow.gameObject, 3f, null, TextAnchor.MiddleLeft, true, false);
                     UiFactory.FixHeight(currentRow.gameObject, 22f);
                 }
@@ -866,6 +882,7 @@ namespace TSTerrainGenerator.UI
                 UiFactory.AddBackground(swatchRt.gameObject, ToUnityColor(def.AccentColor), false);
 
                 btn.Label.rectTransform.offsetMin = new Vector2(9f, 1f);
+                btn.Label.rectTransform.offsetMax = new Vector2(-3f, -1f);
                 _biomeSwatchButtons[id] = btn;
             }
         }
@@ -1756,7 +1773,7 @@ namespace TSTerrainGenerator.UI
 
         private Color GetCurrentToolBrushColor(PaintToolMode mode)
         {
-            return InteractiveMapCanvas.GetToolBrushColor(mode, _selectedPaintBiome, _selectedPropCategory);
+            return InteractiveMapCanvas.GetToolBrushColor(mode, _selectedPaintBiome, _selectedPropCategory, _activeWaterType);
         }
 
         private void UpdateCursorInfoBar(int gx, int gz, bool isInside)
@@ -1791,9 +1808,15 @@ namespace TSTerrainGenerator.UI
 
             string surfaceText;
             if (cell.IsWater)
-                surfaceText = cell.IsManualWater ? "Вода (ручн.)" : "Вода";
+            {
+                surfaceText = cell.WaterKind != WaterBodyKind.None
+                    ? TerrainPaintOverlay.GetWaterBodyKindNameRu(cell.WaterKind)
+                    : (cell.IsManualWater ? "Вода (ручн.)" : "Вода");
+            }
             else
+            {
                 surfaceText = BiomeCatalog.GetBiome(cell.ResolvedBiome).ShortNameRu;
+            }
 
             string roadSegment = string.Empty;
             if (cell.IsRoad)
