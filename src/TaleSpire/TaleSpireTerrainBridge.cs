@@ -114,7 +114,7 @@ namespace TSTerrainGenerator.TaleSpire
             if (!IsInBoardAndGm(out statusMessage))
                 return false;
 
-            if (terrain == null || terrain.PlacedTiles.Count == 0)
+            if (terrain == null || terrain.TotalPlaceableCount == 0)
             {
                 statusMessage = "Нет тайлов для размещения.";
                 return false;
@@ -128,7 +128,7 @@ namespace TSTerrainGenerator.TaleSpire
                 Vector3 minCorner = ResolveMinCornerOrigin(settings);
                 Vector3 maxCorner = new Vector3(
                     minCorner.x + terrain.WorldWidthUnits,
-                    minCorner.y + Mathf.Max(2f, terrain.MaxWorldHeightUnits + 2f),
+                    minCorner.y + Mathf.Max(8f, terrain.MaxWorldHeightUnits + 8f),
                     minCorner.z + terrain.WorldDepthUnits);
 
                 var worldBounds = new Bounds();
@@ -139,7 +139,7 @@ namespace TSTerrainGenerator.TaleSpire
                     TryDeleteAssetsInBounds(worldBounds, logger);
                 }
 
-                List<BuiltSlabV2Payload> chunks = SlabV2Builder.BuildChunkedSlabs(terrain.PlacedTiles);
+                List<BuiltSlabV2Payload> chunks = SlabV2Builder.BuildChunkedSlabs(terrain.PlacedTiles, terrain.Props);
                 if (chunks.Count == 0)
                 {
                     statusMessage = "Не удалось собрать V2 Slab буфер.";
@@ -179,9 +179,13 @@ namespace TSTerrainGenerator.TaleSpire
                 for (int i = 0; i < chunks.Count; i++)
                     totalBytes += chunks[i].CompressedGZipBytes.Length;
 
+                string propInfo = terrain.TotalPropCount > 0
+                    ? $" + {terrain.TotalPropCount} пропов"
+                    : string.Empty;
+
                 statusMessage = chunks.Count == 1
-                    ? $"Размещено {terrain.TotalPlacedTileCount} тайлов 2×2 ({terrain.WorldWidthUnits:0}×{terrain.WorldDepthUnits:0} ед., {totalBytes / 1024f:0.1} КБ)."
-                    : $"Размещение {terrain.WorldWidthUnits:0}×{terrain.WorldDepthUnits:0} ед. (секция 1/{chunks.Count}, всего {terrain.TotalPlacedTileCount} тайлов 2×2)...";
+                    ? $"Размещено {terrain.TotalPlacedTileCount} тайлов 2×2{propInfo} ({terrain.WorldWidthUnits:0}×{terrain.WorldDepthUnits:0} ед., {totalBytes / 1024f:0.1} КБ)."
+                    : $"Размещение {terrain.WorldWidthUnits:0}×{terrain.WorldDepthUnits:0} ед. (секция 1/{chunks.Count}, {terrain.TotalPlacedTileCount} тайлов{propInfo})...";
 
                 logger?.LogInfo(statusMessage);
                 return true;
@@ -202,7 +206,7 @@ namespace TSTerrainGenerator.TaleSpire
             if (!IsInBoardAndGm(out statusMessage))
                 return false;
 
-            if (terrain == null || terrain.PlacedTiles.Count == 0)
+            if (terrain == null || terrain.TotalPlaceableCount == 0)
             {
                 statusMessage = "Нет тайлов для создания Slab.";
                 return false;
@@ -210,13 +214,13 @@ namespace TSTerrainGenerator.TaleSpire
 
             try
             {
-                if (terrain.PlacedTiles.Count > 60000)
+                if (terrain.TotalPlaceableCount > 60000)
                 {
                     statusMessage = "Ландшафт слишком велик для одного Slab на курсоре. Используйте «Сгенерировать на стол» (авто-чанкинг).";
                     return false;
                 }
 
-                var payload = SlabV2Builder.BuildSingleSlab(terrain.PlacedTiles);
+                var payload = SlabV2Builder.BuildSingleSlab(terrain.PlacedTiles, terrain.Props);
                 if (payload.CompressedGZipBytes.Length > SlabV2Builder.MaxCompressedSlabBytes)
                 {
                     statusMessage = $"Слэб ({payload.CompressedGZipBytes.Length / 1024f:0.1} КБ) > лимита 30 КБ для курсора. Нажмите «Сгенерировать на стол».";
@@ -237,7 +241,8 @@ namespace TSTerrainGenerator.TaleSpire
                         nativeBytes.Dispose();
                 }
 
-                statusMessage = $"Slab на курсоре ({terrain.TotalPlacedTileCount} тайлов 2×2, {payload.CompressedGZipBytes.Length / 1024f:0.1} КБ). Кликните ЛКМ на столе.";
+                string propInfo = terrain.TotalPropCount > 0 ? $" + {terrain.TotalPropCount} пропов" : string.Empty;
+                statusMessage = $"Slab на курсоре ({terrain.TotalPlacedTileCount} тайлов 2×2{propInfo}, {payload.CompressedGZipBytes.Length / 1024f:0.1} КБ). Кликните ЛКМ на столе.";
                 logger?.LogInfo(statusMessage);
                 return true;
             }
@@ -254,7 +259,7 @@ namespace TSTerrainGenerator.TaleSpire
             ManualLogSource logger,
             out string statusMessage)
         {
-            if (terrain == null || terrain.PlacedTiles.Count == 0)
+            if (terrain == null || terrain.TotalPlaceableCount == 0)
             {
                 statusMessage = "Нет тайлов для экспорта в код Slab.";
                 return false;
@@ -262,13 +267,13 @@ namespace TSTerrainGenerator.TaleSpire
 
             try
             {
-                if (terrain.PlacedTiles.Count > 60000)
+                if (terrain.TotalPlaceableCount > 60000)
                 {
                     statusMessage = "Карта слишком велика для одного текстового Slab. Используйте «Сгенерировать на стол».";
                     return false;
                 }
 
-                var payload = SlabV2Builder.BuildSingleSlab(terrain.PlacedTiles);
+                var payload = SlabV2Builder.BuildSingleSlab(terrain.PlacedTiles, terrain.Props);
                 string code = payload.ToMarkdownSlabCode();
                 GUIUtility.systemCopyBuffer = code;
 
@@ -278,7 +283,8 @@ namespace TSTerrainGenerator.TaleSpire
                 }
                 else
                 {
-                    statusMessage = $"Код Slab скопирован ({terrain.TotalPlacedTileCount} тайлов 2×2, {payload.CompressedGZipBytes.Length / 1024f:0.1} КБ). Вставьте через Ctrl+V.";
+                    string propInfo = terrain.TotalPropCount > 0 ? $" + {terrain.TotalPropCount} пропов" : string.Empty;
+                    statusMessage = $"Код Slab скопирован ({terrain.TotalPlacedTileCount} тайлов 2×2{propInfo}, {payload.CompressedGZipBytes.Length / 1024f:0.1} КБ). Вставьте через Ctrl+V.";
                 }
 
                 logger?.LogInfo(statusMessage);
@@ -299,7 +305,7 @@ namespace TSTerrainGenerator.TaleSpire
 
             try
             {
-                int steps = Math.Clamp(_lastChunkCount, 1, 16);
+                int steps = Math.Clamp(_lastChunkCount, 1, 64);
                 for (int i = 0; i < steps; i++)
                     BoardBuilder.Undo();
                 _lastChunkCount = 1;

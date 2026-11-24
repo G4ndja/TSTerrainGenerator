@@ -3,6 +3,13 @@ using System.Collections.Generic;
 
 namespace TSTerrainGenerator.Core
 {
+    public enum WaterBrushType
+    {
+        Stream = 0,
+        River = 1,
+        Lake = 2
+    }
+
     public enum PaintToolMode
     {
         None = 0,
@@ -13,20 +20,42 @@ namespace TSTerrainGenerator.Core
         BiomePaint = 5,
         BiomeErase = 6,
         RoadPaint = 7,
-        RoadErase = 8
+        RoadErase = 8,
+        WaterPaint = 9,
+        WaterErase = 10,
+        PropPaint = 11,
+        PropErase = 12
     }
 
     /// <summary>
     /// Stores user-painted manual overrides over procedural terrain:
-    /// additive height sculpting, height smoothing/flattening, biome overrides, and painted/erased road masks,
-    /// with full grid-resize resampling and 24-step undo/redo history. Pure C# with zero Unity dependencies.
+    /// additive height sculpting, height smoothing/flattening, biome overrides, painted/erased road masks,
+    /// painted/erased water channels & lakes, and prop brush masks — with grid-resize resampling
+    /// and 24-step undo/redo history. Pure C# with zero Unity dependencies.
     /// </summary>
     public sealed class TerrainPaintOverlay
     {
         public const sbyte BiomeNone = -1;
+
         public const byte RoadMaskNone = 0;
         public const byte RoadMaskPaint = 1;
         public const byte RoadMaskErase = 2;
+
+        public const byte WaterMaskNone = 0;
+        public const byte WaterMaskStream = 1;
+        public const byte WaterMaskRiver = 2;
+        public const byte WaterMaskLake = 3;
+        public const byte WaterMaskErase = 4;
+        public const short WaterTargetStepAuto = short.MinValue;
+
+        public const sbyte PropMaskNone = -2;
+        public const sbyte PropMaskErase = -1;
+        public const sbyte PropMaskAllBiome = 0;
+        public const sbyte PropMaskTrees = 1;
+        public const sbyte PropMaskGrass = 2;
+        public const sbyte PropMaskRocks = 3;
+        public const sbyte PropMaskDebris = 4;
+
         public const int MaxUndoSteps = 24;
 
         private sealed class OverlaySnapshot
@@ -37,6 +66,10 @@ namespace TSTerrainGenerator.Core
             public float[,] SmoothBlendMask;
             public sbyte[,] BiomeOverride;
             public byte[,] ManualRoadMask;
+            public byte[,] ManualWaterMask;
+            public short[,] ManualWaterTargetStep;
+            public sbyte[,] ManualPropCategoryMask;
+            public float[,] ManualPropDensityMask;
         }
 
         private readonly List<OverlaySnapshot> _undoStack = new List<OverlaySnapshot>(MaxUndoSteps + 1);
@@ -57,10 +90,24 @@ namespace TSTerrainGenerator.Core
         /// <summary>Manual road mask per cell: 0 = none (allow auto-road), 1 = painted road, 2 = explicitly erased road.</summary>
         public byte[,] ManualRoadMask { get; private set; }
 
+        /// <summary>Manual water mask per cell: 0 = none, 1 = Stream, 2 = River, 3 = Lake, 4 = Erase water.</summary>
+        public byte[,] ManualWaterMask { get; private set; }
+
+        /// <summary>Optional target elevation step for flat lakes (short.MinValue = follow carved terrain).</summary>
+        public short[,] ManualWaterTargetStep { get; private set; }
+
+        /// <summary>Manual prop paint mask: -2 = None, -1 = Erase, 0 = AllBiome, 1 = Trees, 2 = Grass, 3 = Rocks, 4 = Debris.</summary>
+        public sbyte[,] ManualPropCategoryMask { get; private set; }
+
+        /// <summary>Manual prop density boost in [0, 1] painted by PropPaint brush.</summary>
+        public float[,] ManualPropDensityMask { get; private set; }
+
         public bool HasHeightEdits { get; private set; }
         public bool HasBiomeEdits { get; private set; }
         public bool HasRoadEdits { get; private set; }
-        public bool HasAnyEdits => HasHeightEdits || HasBiomeEdits || HasRoadEdits;
+        public bool HasWaterEdits { get; private set; }
+        public bool HasPropEdits { get; private set; }
+        public bool HasAnyEdits => HasHeightEdits || HasBiomeEdits || HasRoadEdits || HasWaterEdits || HasPropEdits;
 
         public bool CanUndo => _undoStack.Count > 0;
         public bool CanRedo => _redoStack.Count > 0;
@@ -74,7 +121,7 @@ namespace TSTerrainGenerator.Core
 
         /// <summary>
         /// Ensures internal edit grids match (width2x2, depth2x2).
-        /// When resizing an existing overlay, bilinearly resamples height/smooth fields and nearest-resamples biome/road masks.
+        /// When resizing an existing overlay, bilinearly resamples continuous fields and nearest-resamples discrete masks.
         /// </summary>
         public void EnsureSize(int width2x2, int depth2x2)
         {
@@ -86,15 +133,21 @@ namespace TSTerrainGenerator.Core
 
             var newHeight = new float[targetW, targetD];
             var newSmooth = new float[targetW, targetD];
-            var newBiome = CreateFilledBiomeGrid(targetW, targetD, BiomeNone);
+            var newBiome = CreateFilledSByteGrid(targetW, targetD, BiomeNone);
             var newRoad = new byte[targetW, targetD];
+            var newWater = new byte[targetW, targetD];
+            var newWaterStep = CreateFilledShortGrid(targetW, targetD, WaterTargetStepAuto);
+            var newPropCat = CreateFilledSByteGrid(targetW, targetD, PropMaskNone);
+            var newPropDens = new float[targetW, targetD];
 
             if (HeightDeltaNorm != null && Width2x2 > 0 && Depth2x2 > 0 && HasAnyEdits)
             {
                 ResampleAll(
                     HeightDeltaNorm, SmoothBlendMask, BiomeOverride, ManualRoadMask,
+                    ManualWaterMask, ManualWaterTargetStep, ManualPropCategoryMask, ManualPropDensityMask,
                     Width2x2, Depth2x2,
                     newHeight, newSmooth, newBiome, newRoad,
+                    newWater, newWaterStep, newPropCat, newPropDens,
                     targetW, targetD);
             }
 
@@ -104,6 +157,10 @@ namespace TSTerrainGenerator.Core
             SmoothBlendMask = newSmooth;
             BiomeOverride = newBiome;
             ManualRoadMask = newRoad;
+            ManualWaterMask = newWater;
+            ManualWaterTargetStep = newWaterStep;
+            ManualPropCategoryMask = newPropCat;
+            ManualPropDensityMask = newPropDens;
 
             RecomputeEditFlags();
         }
@@ -172,7 +229,10 @@ namespace TSTerrainGenerator.Core
             float strength01,
             BiomeId paintBiome = BiomeId.Grassland,
             float flattenTargetNormalized01 = 0.5f,
-            float[,] baseNormalizedHeight = null)
+            float[,] baseNormalizedHeight = null,
+            WaterBrushType waterType = WaterBrushType.River,
+            short lakeTargetStep = WaterTargetStepAuto,
+            PropCategory paintPropCategory = PropCategory.AllBiome)
         {
             if (tool == PaintToolMode.None || HeightDeltaNorm == null)
                 return false;
@@ -217,6 +277,18 @@ namespace TSTerrainGenerator.Core
                 case PaintToolMode.RoadErase:
                     return ApplyRoadBrush(RoadMaskErase, cx, cz, r, minX, maxX, minZ, maxZ);
 
+                case PaintToolMode.WaterPaint:
+                    return ApplyWaterBrush(WaterTypeToMask(waterType), waterType == WaterBrushType.Lake ? lakeTargetStep : WaterTargetStepAuto, cx, cz, r, minX, maxX, minZ, maxZ);
+
+                case PaintToolMode.WaterErase:
+                    return ApplyWaterBrush(WaterMaskErase, WaterTargetStepAuto, cx, cz, r, minX, maxX, minZ, maxZ);
+
+                case PaintToolMode.PropPaint:
+                    return ApplyPropBrush((sbyte)paintPropCategory, strength, cx, cz, r, minX, maxX, minZ, maxZ);
+
+                case PaintToolMode.PropErase:
+                    return ApplyPropBrush(PropMaskErase, 0f, cx, cz, r, minX, maxX, minZ, maxZ);
+
                 default:
                     return false;
             }
@@ -224,7 +296,7 @@ namespace TSTerrainGenerator.Core
 
         /// <summary>
         /// Applies an interpolated continuous brush stroke from (x0, z0) to (x1, z1).
-        /// Crisp tools (Biome/Road) step every 1 cell so no gaps appear; smooth height tools use spacing proportional to radius.
+        /// Crisp tools (Biome/Road/Water/Prop) step densely so no gaps appear; smooth height tools step proportionally to radius.
         /// Set skipStartPoint=true when chaining segments after OnStrokeBegin already stamped (x0, z0).
         /// </summary>
         public bool ApplyBrushLine(
@@ -238,7 +310,10 @@ namespace TSTerrainGenerator.Core
             BiomeId paintBiome = BiomeId.Grassland,
             float flattenTargetNormalized01 = 0.5f,
             float[,] baseNormalizedHeight = null,
-            bool skipStartPoint = false)
+            bool skipStartPoint = false,
+            WaterBrushType waterType = WaterBrushType.River,
+            short lakeTargetStep = WaterTargetStepAuto,
+            PropCategory paintPropCategory = PropCategory.AllBiome)
         {
             if (tool == PaintToolMode.None || HeightDeltaNorm == null)
                 return false;
@@ -251,13 +326,17 @@ namespace TSTerrainGenerator.Core
             {
                 if (skipStartPoint)
                     return false;
-                return ApplyBrush(tool, x1, z1, radiusCells, strength01, paintBiome, flattenTargetNormalized01, baseNormalizedHeight);
+                return ApplyBrush(tool, x1, z1, radiusCells, strength01, paintBiome, flattenTargetNormalized01, baseNormalizedHeight, waterType, lakeTargetStep, paintPropCategory);
             }
 
             bool isCrisp = tool == PaintToolMode.BiomePaint ||
                            tool == PaintToolMode.BiomeErase ||
                            tool == PaintToolMode.RoadPaint ||
-                           tool == PaintToolMode.RoadErase;
+                           tool == PaintToolMode.RoadErase ||
+                           tool == PaintToolMode.WaterPaint ||
+                           tool == PaintToolMode.WaterErase ||
+                           tool == PaintToolMode.PropPaint ||
+                           tool == PaintToolMode.PropErase;
 
             float spacing = isCrisp ? 0.75f : Math.Max(1.0f, radiusCells * 0.35f);
             int steps = Math.Max(1, (int)Math.Ceiling(dist / spacing));
@@ -279,7 +358,7 @@ namespace TSTerrainGenerator.Core
                 lastPx = px;
                 lastPz = pz;
 
-                if (ApplyBrush(tool, px, pz, radiusCells, strength01, paintBiome, flattenTargetNormalized01, baseNormalizedHeight))
+                if (ApplyBrush(tool, px, pz, radiusCells, strength01, paintBiome, flattenTargetNormalized01, baseNormalizedHeight, waterType, lakeTargetStep, paintPropCategory))
                     changed = true;
             }
 
@@ -326,6 +405,38 @@ namespace TSTerrainGenerator.Core
             HasRoadEdits = false;
         }
 
+        public void ClearWater(bool recordUndo = true)
+        {
+            if (!HasWaterEdits || ManualWaterMask == null)
+                return;
+
+            if (recordUndo)
+                PushUndoSnapshot();
+
+            Array.Clear(ManualWaterMask, 0, ManualWaterMask.Length);
+            for (int gz = 0; gz < Depth2x2; gz++)
+                for (int gx = 0; gx < Width2x2; gx++)
+                    ManualWaterTargetStep[gx, gz] = WaterTargetStepAuto;
+
+            HasWaterEdits = false;
+        }
+
+        public void ClearProps(bool recordUndo = true)
+        {
+            if (!HasPropEdits || ManualPropCategoryMask == null)
+                return;
+
+            if (recordUndo)
+                PushUndoSnapshot();
+
+            for (int gz = 0; gz < Depth2x2; gz++)
+                for (int gx = 0; gx < Width2x2; gx++)
+                    ManualPropCategoryMask[gx, gz] = PropMaskNone;
+
+            Array.Clear(ManualPropDensityMask, 0, ManualPropDensityMask.Length);
+            HasPropEdits = false;
+        }
+
         public void ClearAll(bool recordUndo = true)
         {
             if (!HasAnyEdits || HeightDeltaNorm == null)
@@ -337,13 +448,23 @@ namespace TSTerrainGenerator.Core
             Array.Clear(HeightDeltaNorm, 0, HeightDeltaNorm.Length);
             Array.Clear(SmoothBlendMask, 0, SmoothBlendMask.Length);
             for (int gz = 0; gz < Depth2x2; gz++)
+            {
                 for (int gx = 0; gx < Width2x2; gx++)
+                {
                     BiomeOverride[gx, gz] = BiomeNone;
+                    ManualWaterTargetStep[gx, gz] = WaterTargetStepAuto;
+                    ManualPropCategoryMask[gx, gz] = PropMaskNone;
+                }
+            }
             Array.Clear(ManualRoadMask, 0, ManualRoadMask.Length);
+            Array.Clear(ManualWaterMask, 0, ManualWaterMask.Length);
+            Array.Clear(ManualPropDensityMask, 0, ManualPropDensityMask.Length);
 
             HasHeightEdits = false;
             HasBiomeEdits = false;
             HasRoadEdits = false;
+            HasWaterEdits = false;
+            HasPropEdits = false;
         }
 
         public int GetModifiedHeightCellCount()
@@ -385,6 +506,37 @@ namespace TSTerrainGenerator.Core
             return count;
         }
 
+        public int GetPaintedWaterCellCount()
+        {
+            if (!HasWaterEdits || ManualWaterMask == null)
+                return 0;
+
+            int count = 0;
+            for (int gz = 0; gz < Depth2x2; gz++)
+            {
+                for (int gx = 0; gx < Width2x2; gx++)
+                {
+                    byte m = ManualWaterMask[gx, gz];
+                    if (m == WaterMaskStream || m == WaterMaskRiver || m == WaterMaskLake)
+                        count++;
+                }
+            }
+            return count;
+        }
+
+        public int GetPaintedPropCellCount()
+        {
+            if (!HasPropEdits || ManualPropCategoryMask == null)
+                return 0;
+
+            int count = 0;
+            for (int gz = 0; gz < Depth2x2; gz++)
+                for (int gx = 0; gx < Width2x2; gx++)
+                    if (ManualPropCategoryMask[gx, gz] >= PropMaskAllBiome)
+                        count++;
+            return count;
+        }
+
         public static string GetToolNameRu(PaintToolMode mode)
         {
             switch (mode)
@@ -398,7 +550,33 @@ namespace TSTerrainGenerator.Core
                 case PaintToolMode.BiomeErase: return "Стереть биом";
                 case PaintToolMode.RoadPaint: return "Нарисовать дорогу";
                 case PaintToolMode.RoadErase: return "Стереть дорогу";
+                case PaintToolMode.WaterPaint: return "Нарисовать воду";
+                case PaintToolMode.WaterErase: return "Стереть воду";
+                case PaintToolMode.PropPaint: return "Кисть декора (пропы)";
+                case PaintToolMode.PropErase: return "Стереть декор (пропы)";
                 default: return mode.ToString();
+            }
+        }
+
+        public static string GetWaterBrushTypeNameRu(WaterBrushType waterType)
+        {
+            switch (waterType)
+            {
+                case WaterBrushType.Stream: return "Ручей";
+                case WaterBrushType.River: return "Река";
+                case WaterBrushType.Lake: return "Озеро";
+                default: return waterType.ToString();
+            }
+        }
+
+        private static byte WaterTypeToMask(WaterBrushType waterType)
+        {
+            switch (waterType)
+            {
+                case WaterBrushType.Stream: return WaterMaskStream;
+                case WaterBrushType.Lake: return WaterMaskLake;
+                case WaterBrushType.River:
+                default: return WaterMaskRiver;
             }
         }
 
@@ -494,7 +672,6 @@ namespace TSTerrainGenerator.Core
             int minZ,
             int maxZ)
         {
-            // Snapshot actual combined heightfield (base Perlin + HeightDeltaNorm) over neighborhood [+1 padding]
             int padMinX = Math.Max(0, minX - 1);
             int padMaxX = Math.Min(Width2x2 - 1, maxX + 1);
             int padMinZ = Math.Max(0, minZ - 1);
@@ -523,7 +700,6 @@ namespace TSTerrainGenerator.Core
                     if (falloff <= 0f)
                         continue;
 
-                    // 3x3 Gaussian-weighted local average of the actual combined heightfield
                     float weightedSum = 0f;
                     float weightTotal = 0f;
                     for (int dz = -1; dz <= 1; dz++)
@@ -654,6 +830,101 @@ namespace TSTerrainGenerator.Core
             return changed;
         }
 
+        private bool ApplyWaterBrush(
+            byte maskValue,
+            short targetStep,
+            int cx,
+            int cz,
+            float radius,
+            int minX,
+            int maxX,
+            int minZ,
+            int maxZ)
+        {
+            float crispR = Math.Max(0.25f, radius - 0.5f);
+            float crispRSq = crispR * crispR;
+            bool changed = false;
+
+            for (int gz = minZ; gz <= maxZ; gz++)
+            {
+                int dz = gz - cz;
+                for (int gx = minX; gx <= maxX; gx++)
+                {
+                    int dx = gx - cx;
+                    if (dx * dx + dz * dz > crispRSq + 1e-4f)
+                        continue;
+
+                    if (ManualWaterMask[gx, gz] != maskValue || ManualWaterTargetStep[gx, gz] != targetStep)
+                    {
+                        ManualWaterMask[gx, gz] = maskValue;
+                        ManualWaterTargetStep[gx, gz] = targetStep;
+                        changed = true;
+                    }
+                }
+            }
+
+            if (changed)
+            {
+                if (maskValue != WaterMaskNone)
+                    HasWaterEdits = true;
+                else
+                    RecomputeWaterEditFlag();
+            }
+
+            return changed;
+        }
+
+        private bool ApplyPropBrush(
+            sbyte categoryMask,
+            float density01,
+            int cx,
+            int cz,
+            float radius,
+            int minX,
+            int maxX,
+            int minZ,
+            int maxZ)
+        {
+            float crispR = Math.Max(0.25f, radius - 0.5f);
+            float crispRSq = crispR * crispR;
+            float clampedDens = PerlinNoise2D.Clamp01(density01);
+            bool changed = false;
+
+            for (int gz = minZ; gz <= maxZ; gz++)
+            {
+                int dz = gz - cz;
+                for (int gx = minX; gx <= maxX; gx++)
+                {
+                    int dx = gx - cx;
+                    if (dx * dx + dz * dz > crispRSq + 1e-4f)
+                        continue;
+
+                    sbyte prevCat = ManualPropCategoryMask[gx, gz];
+                    float prevDens = ManualPropDensityMask[gx, gz];
+                    float nextDens = categoryMask == PropMaskErase
+                        ? 0f
+                        : (prevCat == categoryMask ? Math.Max(prevDens, clampedDens) : clampedDens);
+
+                    if (prevCat != categoryMask || Math.Abs(prevDens - nextDens) > 1e-4f)
+                    {
+                        ManualPropCategoryMask[gx, gz] = categoryMask;
+                        ManualPropDensityMask[gx, gz] = nextDens;
+                        changed = true;
+                    }
+                }
+            }
+
+            if (changed)
+            {
+                if (categoryMask != PropMaskNone)
+                    HasPropEdits = true;
+                else
+                    RecomputePropEditFlag();
+            }
+
+            return changed;
+        }
+
         private static float ComputeSmoothFalloff(int dx, int dz, float radius)
         {
             if (radius <= 1.01f)
@@ -665,7 +936,7 @@ namespace TSTerrainGenerator.Core
                 return 0f;
 
             float u = 1f - distSq / rSq;
-            return u * u; // Smooth quartic bell curve: 1 at center, 0 with zero slope at radius edge
+            return u * u;
         }
 
         private OverlaySnapshot CaptureSnapshot()
@@ -677,7 +948,11 @@ namespace TSTerrainGenerator.Core
                 HeightDeltaNorm = (float[,])HeightDeltaNorm.Clone(),
                 SmoothBlendMask = (float[,])SmoothBlendMask.Clone(),
                 BiomeOverride = (sbyte[,])BiomeOverride.Clone(),
-                ManualRoadMask = (byte[,])ManualRoadMask.Clone()
+                ManualRoadMask = (byte[,])ManualRoadMask.Clone(),
+                ManualWaterMask = (byte[,])ManualWaterMask.Clone(),
+                ManualWaterTargetStep = (short[,])ManualWaterTargetStep.Clone(),
+                ManualPropCategoryMask = (sbyte[,])ManualPropCategoryMask.Clone(),
+                ManualPropDensityMask = (float[,])ManualPropDensityMask.Clone()
             };
         }
 
@@ -689,22 +964,38 @@ namespace TSTerrainGenerator.Core
                 SmoothBlendMask = (float[,])snap.SmoothBlendMask.Clone();
                 BiomeOverride = (sbyte[,])snap.BiomeOverride.Clone();
                 ManualRoadMask = (byte[,])snap.ManualRoadMask.Clone();
+                ManualWaterMask = (byte[,])snap.ManualWaterMask.Clone();
+                ManualWaterTargetStep = (short[,])snap.ManualWaterTargetStep.Clone();
+                ManualPropCategoryMask = (sbyte[,])snap.ManualPropCategoryMask.Clone();
+                ManualPropDensityMask = (float[,])snap.ManualPropDensityMask.Clone();
             }
             else
             {
                 var newHeight = new float[Width2x2, Depth2x2];
                 var newSmooth = new float[Width2x2, Depth2x2];
-                var newBiome = CreateFilledBiomeGrid(Width2x2, Depth2x2, BiomeNone);
+                var newBiome = CreateFilledSByteGrid(Width2x2, Depth2x2, BiomeNone);
                 var newRoad = new byte[Width2x2, Depth2x2];
+                var newWater = new byte[Width2x2, Depth2x2];
+                var newWaterStep = CreateFilledShortGrid(Width2x2, Depth2x2, WaterTargetStepAuto);
+                var newPropCat = CreateFilledSByteGrid(Width2x2, Depth2x2, PropMaskNone);
+                var newPropDens = new float[Width2x2, Depth2x2];
+
                 ResampleAll(
                     snap.HeightDeltaNorm, snap.SmoothBlendMask, snap.BiomeOverride, snap.ManualRoadMask,
+                    snap.ManualWaterMask, snap.ManualWaterTargetStep, snap.ManualPropCategoryMask, snap.ManualPropDensityMask,
                     snap.Width2x2, snap.Depth2x2,
                     newHeight, newSmooth, newBiome, newRoad,
+                    newWater, newWaterStep, newPropCat, newPropDens,
                     Width2x2, Depth2x2);
+
                 HeightDeltaNorm = newHeight;
                 SmoothBlendMask = newSmooth;
                 BiomeOverride = newBiome;
                 ManualRoadMask = newRoad;
+                ManualWaterMask = newWater;
+                ManualWaterTargetStep = newWaterStep;
+                ManualPropCategoryMask = newPropCat;
+                ManualPropDensityMask = newPropDens;
             }
 
             RecomputeEditFlags();
@@ -715,12 +1006,20 @@ namespace TSTerrainGenerator.Core
             float[,] srcSmooth,
             sbyte[,] srcBiome,
             byte[,] srcRoad,
+            byte[,] srcWater,
+            short[,] srcWaterStep,
+            sbyte[,] srcPropCat,
+            float[,] srcPropDens,
             int srcW,
             int srcD,
             float[,] dstHeight,
             float[,] dstSmooth,
             sbyte[,] dstBiome,
             byte[,] dstRoad,
+            byte[,] dstWater,
+            short[,] dstWaterStep,
+            sbyte[,] dstPropCat,
+            float[,] dstPropDens,
             int dstW,
             int dstD)
         {
@@ -742,33 +1041,44 @@ namespace TSTerrainGenerator.Core
 
                     int nearX = Math.Clamp((int)Math.Floor((gx + 0.5f) * srcW / dstW), 0, srcW - 1);
 
-                    // Bilinear resampling for continuous height & smooth fields
-                    float h00 = srcHeight[x0, z0];
-                    float h10 = srcHeight[x1, z0];
-                    float h01 = srcHeight[x0, z1];
-                    float h11 = srcHeight[x1, z1];
-                    float hx0 = h00 + (h10 - h00) * tx;
-                    float hx1 = h01 + (h11 - h01) * tx;
-                    dstHeight[gx, gz] = hx0 + (hx1 - hx0) * tz;
+                    // Bilinear resampling for continuous height, smooth, and prop density fields
+                    dstHeight[gx, gz] = SampleBilinear(srcHeight, x0, x1, z0, z1, tx, tz);
+                    dstSmooth[gx, gz] = SampleBilinear(srcSmooth, x0, x1, z0, z1, tx, tz);
+                    dstPropDens[gx, gz] = SampleBilinear(srcPropDens, x0, x1, z0, z1, tx, tz);
 
-                    float s00 = srcSmooth[x0, z0];
-                    float s10 = srcSmooth[x1, z0];
-                    float s01 = srcSmooth[x0, z1];
-                    float s11 = srcSmooth[x1, z1];
-                    float sx0 = s00 + (s10 - s00) * tx;
-                    float sx1 = s01 + (s11 - s01) * tx;
-                    dstSmooth[gx, gz] = sx0 + (sx1 - sx0) * tz;
-
-                    // Nearest-neighbor resampling for discrete biome & road masks
+                    // Nearest-neighbor resampling for discrete masks
                     dstBiome[gx, gz] = srcBiome[nearX, nearZ];
                     dstRoad[gx, gz] = srcRoad[nearX, nearZ];
+                    dstWater[gx, gz] = srcWater[nearX, nearZ];
+                    dstWaterStep[gx, gz] = srcWaterStep[nearX, nearZ];
+                    dstPropCat[gx, gz] = srcPropCat[nearX, nearZ];
                 }
             }
         }
 
-        private static sbyte[,] CreateFilledBiomeGrid(int w, int d, sbyte fillValue)
+        private static float SampleBilinear(float[,] grid, int x0, int x1, int z0, int z1, float tx, float tz)
+        {
+            float v00 = grid[x0, z0];
+            float v10 = grid[x1, z0];
+            float v01 = grid[x0, z1];
+            float v11 = grid[x1, z1];
+            float vx0 = v00 + (v10 - v00) * tx;
+            float vx1 = v01 + (v11 - v01) * tx;
+            return vx0 + (vx1 - vx0) * tz;
+        }
+
+        private static sbyte[,] CreateFilledSByteGrid(int w, int d, sbyte fillValue)
         {
             var grid = new sbyte[w, d];
+            for (int gz = 0; gz < d; gz++)
+                for (int gx = 0; gx < w; gx++)
+                    grid[gx, gz] = fillValue;
+            return grid;
+        }
+
+        private static short[,] CreateFilledShortGrid(int w, int d, short fillValue)
+        {
+            var grid = new short[w, d];
             for (int gz = 0; gz < d; gz++)
                 for (int gx = 0; gx < w; gx++)
                     grid[gx, gz] = fillValue;
@@ -780,6 +1090,8 @@ namespace TSTerrainGenerator.Core
             RecomputeHeightEditFlag();
             RecomputeBiomeEditFlag();
             RecomputeRoadEditFlag();
+            RecomputeWaterEditFlag();
+            RecomputePropEditFlag();
         }
 
         private void RecomputeHeightEditFlag()
@@ -827,6 +1139,40 @@ namespace TSTerrainGenerator.Core
                     if (ManualRoadMask[gx, gz] != RoadMaskNone)
                     {
                         HasRoadEdits = true;
+                        return;
+                    }
+                }
+            }
+        }
+
+        private void RecomputeWaterEditFlag()
+        {
+            HasWaterEdits = false;
+            if (ManualWaterMask == null) return;
+            for (int gz = 0; gz < Depth2x2; gz++)
+            {
+                for (int gx = 0; gx < Width2x2; gx++)
+                {
+                    if (ManualWaterMask[gx, gz] != WaterMaskNone)
+                    {
+                        HasWaterEdits = true;
+                        return;
+                    }
+                }
+            }
+        }
+
+        private void RecomputePropEditFlag()
+        {
+            HasPropEdits = false;
+            if (ManualPropCategoryMask == null) return;
+            for (int gz = 0; gz < Depth2x2; gz++)
+            {
+                for (int gx = 0; gx < Width2x2; gx++)
+                {
+                    if (ManualPropCategoryMask[gx, gz] != PropMaskNone)
+                    {
+                        HasPropEdits = true;
                         return;
                     }
                 }

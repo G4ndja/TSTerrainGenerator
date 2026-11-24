@@ -1,0 +1,533 @@
+using System;
+using System.Collections.Generic;
+
+namespace TSTerrainGenerator.Core
+{
+    public struct PropPlacement
+    {
+        public Guid AssetId;
+        public int GridX;
+        public int GridZ;
+        public float RelX;
+        public float RelY;
+        public float RelZ;
+        public byte RotationCode;
+        public PropCategory Category;
+        public string AssetName;
+    }
+
+    /// <summary>
+    /// Procedural and brush-painted biome prop scatter engine for TaleSpire 2x2 terrain.
+    /// Places verified Medieval Fantasy props flush on 2x2 tile top surfaces with exact 0.01u XZ placement,
+    /// 24-angle (15-degree) rotation, natural Perlin clustering, strict per-cell object caps,
+    /// road/slope avoidance, water lily pads, and shoreline reeds/rocks.
+    /// </summary>
+    public static class PropGenerator
+    {
+        private const float CellMinInset = 0.22f;
+        private const float CellMaxInset = 1.78f;
+        private const float LargePropMaxJitter = 0.45f;
+        private const float SmallPropMaxJitter = 0.76f;
+
+        private static readonly int[] OrthoDx = { 0, 1, 0, -1 };
+        private static readonly int[] OrthoDz = { 1, 0, -1, 0 };
+
+        public static void PopulateProps(
+            TerrainGenerationResult result,
+            TerrainGenSettings settings,
+            TerrainPaintOverlay overlay = null)
+        {
+            result.Props.Clear();
+            result.TotalPropCount = 0;
+            result.TreePropCount = 0;
+            result.GrassPropCount = 0;
+            result.RockPropCount = 0;
+            result.DebrisPropCount = 0;
+            result.UniquePropAssetCount = 0;
+
+            int w = result.Width2x2;
+            int d = result.Depth2x2;
+            Array.Clear(result.CellPropCount, 0, result.CellPropCount.Length);
+            Array.Clear(result.CellPropPreviewCategory, 0, result.CellPropPreviewCategory.Length);
+
+            if (!settings.EnableProps || settings.MaxPropsPerCell <= 0)
+                return;
+
+            int maxPerCell = Math.Clamp(settings.MaxPropsPerCell, 0, 8);
+            int maxLargePerCell = (settings.TreesPerCell > 1.2f && maxPerCell > 3) ? 2 : 1;
+
+            bool hasPropOverlay = overlay != null && overlay.HasPropEdits &&
+                                  overlay.ManualPropCategoryMask != null &&
+                                  overlay.ManualPropDensityMask != null &&
+                                  overlay.Width2x2 == w && overlay.Depth2x2 == d;
+
+            var forestNoise = new PerlinNoise2D(settings.Seed ^ 0x3A91C215);
+            var floraNoise = new PerlinNoise2D(settings.Seed ^ 0x6D4B21F3);
+            var rockNoise = new PerlinNoise2D(settings.Seed ^ 0x19E84A7D);
+            var debrisNoise = new PerlinNoise2D(settings.Seed ^ 0x52C7139B);
+
+            var uniquePropGuids = new HashSet<Guid>();
+            Span<float> placedX = stackalloc float[8];
+            Span<float> placedZ = stackalloc float[8];
+            Span<float> placedRadius = stackalloc float[8];
+            Span<PropCategory> order = stackalloc PropCategory[4];
+
+            float globalDensity = PerlinNoise2D.Clamp01(settings.PropGlobalDensity);
+
+            for (int gz = 0; gz < d; gz++)
+            {
+                for (int gx = 0; gx < w; gx++)
+                {
+                    ref TerrainCell2x2 cell = ref result.Cells[gx, gz];
+
+                    // 1. Check overlay PropErase -> strictly 0 props
+                    sbyte propMask = hasPropOverlay ? overlay.ManualPropCategoryMask[gx, gz] : TerrainPaintOverlay.PropMaskNone;
+                    float paintDensity = hasPropOverlay ? PerlinNoise2D.Clamp01(overlay.ManualPropDensityMask[gx, gz]) : 0f;
+                    if (propMask == TerrainPaintOverlay.PropMaskErase)
+                        continue;
+
+                    // 2. Road avoidance -> strictly 0 props on road cells when enabled
+                    if (settings.PropsAvoidRoads && cell.IsRoad)
+                        continue;
+
+                    // 3. Neighbor inspection: max orthogonal slope & shoreline detection
+                    int maxOrthoDelta = 0;
+                    bool isShoreline = false;
+                    for (int dir = 0; dir < 4; dir++)
+                    {
+                        int nx = gx + OrthoDx[dir];
+                        int nz = gz + OrthoDz[dir];
+                        if ((uint)nx >= (uint)w || (uint)nz >= (uint)d)
+                            continue;
+
+                        ref TerrainCell2x2 nb = ref result.Cells[nx, nz];
+                        int delta = Math.Abs(cell.ElevationStep - nb.ElevationStep);
+                        if (delta > maxOrthoDelta)
+                            maxOrthoDelta = delta;
+
+                        if (nb.IsWater)
+                            isShoreline = true;
+                    }
+
+                    bool isSteep = settings.PropsAvoidSteepSlopes && maxOrthoDelta >= 3;
+                    float surfaceTopY = (cell.ElevationStep + 1) * TerrainGenerationResult.TileStepHeightUnits;
+
+                    int cellPlacedCount = 0;
+                    int cellLargeCount = 0;
+                    byte dominantPreviewCat = 0;
+
+                    // 4. Water cells: ONLY AllowOnWater props (lily pads / water flowers on calm water)
+                    if (cell.IsWater)
+                    {
+                        // Skip waterfalls/steep water drops
+                        if (maxOrthoDelta >= 1)
+                            continue;
+
+                        var waterPool = PropCatalog.GetWaterProps(PropCategory.Grass);
+                        if (waterPool.Count == 0)
+                            continue;
+
+                        float expectedWater;
+                        int waterCap = Math.Min(maxPerCell, 2);
+                        if (propMask >= TerrainPaintOverlay.PropMaskAllBiome)
+                        {
+                            // User explicitly painted props on water: allow lily pads up to maxPerCell
+                            expectedWater = 0.65f + paintDensity * 1.45f;
+                            waterCap = maxPerCell;
+                        }
+                        else
+                        {
+                            float calmFactor = cell.ResolvedBiome == BiomeId.Swamp ? 0.34f : (cell.IsManualWater ? 0.20f : 0.12f);
+                            float patch = floraNoise.SampleFbm01(gx, gz, 8f, 2, 0.5f, 2.0f);
+                            float cluster = PerlinNoise2D.SmoothStep(0.38f, 0.85f, patch) * 1.6f;
+                            expectedWater = settings.GrassPerCell * globalDensity * calmFactor * cluster;
+                        }
+
+                        int desired = StochasticCount(expectedWater, settings.Seed, gx, gz, 211);
+                        desired = Math.Min(desired, waterCap);
+
+                        for (int k = 0; k < desired && cellPlacedCount < maxPerCell; k++)
+                        {
+                            var chosen = PickWeightedProp(waterPool, allowLarge: true, settings.Seed, gx, gz, 220 + k * 17);
+                            if (chosen == null || !chosen.AllowOnWater)
+                                continue;
+
+                            if (TryPlacePropInCell(
+                                chosen, gx, gz, surfaceTopY, settings.Seed, 300 + k * 31,
+                                placedX, placedZ, placedRadius, ref cellPlacedCount,
+                                out PropPlacement placement))
+                            {
+                                result.Props.Add(placement);
+                                uniquePropGuids.Add(placement.AssetId);
+                                result.GrassPropCount++;
+                                dominantPreviewCat = UpdateDominantPreviewCategory(dominantPreviewCat, placement.Category);
+                            }
+                        }
+
+                        result.CellPropCount[gx, gz] = (byte)cellPlacedCount;
+                        result.CellPropPreviewCategory[gx, gz] = dominantPreviewCat;
+                        continue;
+                    }
+
+                    // 5. Dry land cells: biome multipliers + organic Perlin clustering + manual PropPaint boosts
+                    GetBiomeCategoryMultipliers(
+                        cell.ResolvedBiome,
+                        out float treeBiomeMult,
+                        out float grassBiomeMult,
+                        out float rockBiomeMult,
+                        out float debrisBiomeMult);
+
+                    float forestCluster = PerlinNoise2D.SmoothStep(0.26f, 0.82f, forestNoise.SampleFbm01(gx, gz, 14f, 3, 0.5f, 2.0f)) * 2.1f;
+                    float floraCluster = 0.25f + floraNoise.SampleFbm01(gx, gz, 9f, 2, 0.5f, 2.0f) * 1.55f;
+                    float rockCluster = PerlinNoise2D.SmoothStep(0.28f, 0.84f, rockNoise.SampleFbm01(gx, gz, 11f, 2, 0.5f, 2.0f)) * 1.95f;
+                    float debrisCluster = 0.20f + debrisNoise.SampleFbm01(gx, gz, 10f, 2, 0.5f, 2.0f) * 1.65f;
+
+                    float expTrees = settings.TreesPerCell * globalDensity * treeBiomeMult * forestCluster;
+                    float expGrass = settings.GrassPerCell * globalDensity * grassBiomeMult * floraCluster;
+                    float expRocks = settings.RocksPerCell * globalDensity * rockBiomeMult * rockCluster;
+                    float expDebris = settings.DebrisPerCell * globalDensity * debrisBiomeMult * debrisCluster;
+
+                    if (isShoreline)
+                    {
+                        expGrass *= 1.35f;
+                        expRocks *= 1.15f;
+                    }
+
+                    // Apply painted PropPaint boost
+                    PropCategory priorityCategory = PropCategory.AllBiome;
+                    if (propMask == TerrainPaintOverlay.PropMaskAllBiome)
+                    {
+                        float boost = 0.55f + paintDensity * 1.65f;
+                        expTrees = Math.Max(expTrees, Math.Max(0.25f, settings.TreesPerCell) * treeBiomeMult * boost);
+                        expGrass = Math.Max(expGrass, Math.Max(0.60f, settings.GrassPerCell) * grassBiomeMult * boost);
+                        expRocks = Math.Max(expRocks, Math.Max(0.25f, settings.RocksPerCell) * rockBiomeMult * boost);
+                        expDebris = Math.Max(expDebris, Math.Max(0.20f, settings.DebrisPerCell) * debrisBiomeMult * boost);
+                    }
+                    else if (propMask >= TerrainPaintOverlay.PropMaskTrees && propMask <= TerrainPaintOverlay.PropMaskDebris)
+                    {
+                        priorityCategory = (PropCategory)propMask;
+                        float strongBoost = 0.85f + paintDensity * 1.90f;
+                        switch (priorityCategory)
+                        {
+                            case PropCategory.Trees:
+                                expTrees = Math.Max(expTrees, 0.90f + paintDensity * 1.25f);
+                                break;
+                            case PropCategory.Grass:
+                                expGrass = Math.Max(expGrass, strongBoost);
+                                break;
+                            case PropCategory.Rocks:
+                                expRocks = Math.Max(expRocks, strongBoost);
+                                break;
+                            case PropCategory.Debris:
+                                expDebris = Math.Max(expDebris, strongBoost);
+                                break;
+                        }
+                    }
+
+                    // Enforce PropsAvoidSteepSlopes: skip trees & grass where max 4-neighbor step delta >= 3
+                    if (isSteep)
+                    {
+                        expTrees = 0f;
+                        expGrass = 0f;
+                    }
+
+                    // Determine category spawn order: painted category first (if specific), then Trees -> Rocks -> Debris -> Grass
+                    FillSpawnOrder(priorityCategory, order);
+
+                    for (int oi = 0; oi < 4 && cellPlacedCount < maxPerCell; oi++)
+                    {
+                        PropCategory cat = order[oi];
+                        float expected = cat == PropCategory.Trees ? expTrees
+                            : cat == PropCategory.Grass ? expGrass
+                            : cat == PropCategory.Rocks ? expRocks
+                            : expDebris;
+
+                        if (expected <= 0.001f)
+                            continue;
+
+                        int catSalt = 400 + (int)cat * 97;
+                        int desired = StochasticCount(expected, settings.Seed, gx, gz, catSalt);
+
+                        // Ensure painted specific category spawns at least 1 item when cell has room & non-zero expected
+                        if (priorityCategory == cat && desired == 0 && expected >= 0.75f)
+                            desired = 1;
+
+                        if (desired <= 0)
+                            continue;
+
+                        var biomePool = PropCatalog.GetPropsForBiome(cell.ResolvedBiome, cat);
+                        var shorePool = isShoreline ? PropCatalog.GetShorelineProps(cell.ResolvedBiome, cat) : null;
+                        if (biomePool.Count == 0 && (shorePool == null || shorePool.Count == 0))
+                            continue;
+
+                        for (int k = 0; k < desired && cellPlacedCount < maxPerCell; k++)
+                        {
+                            bool allowLarge = cellLargeCount < maxLargePerCell;
+                            IReadOnlyList<PropDef> pool = biomePool;
+                            if (shorePool != null && shorePool.Count > 0 &&
+                                (biomePool.Count == 0 || PerlinNoise2D.Hash01(settings.Seed, gx, gz, catSalt + 13 + k * 7) < 0.58f))
+                            {
+                                pool = shorePool;
+                            }
+
+                            var chosen = PickWeightedProp(pool, allowLarge, settings.Seed, gx, gz, catSalt + 29 + k * 23);
+                            if (chosen == null)
+                                continue;
+
+                            if (TryPlacePropInCell(
+                                chosen, gx, gz, surfaceTopY, settings.Seed, catSalt + 500 + k * 37,
+                                placedX, placedZ, placedRadius, ref cellPlacedCount,
+                                out PropPlacement placement))
+                            {
+                                if (chosen.IsLarge)
+                                    cellLargeCount++;
+
+                                result.Props.Add(placement);
+                                uniquePropGuids.Add(placement.AssetId);
+
+                                switch (placement.Category)
+                                {
+                                    case PropCategory.Trees: result.TreePropCount++; break;
+                                    case PropCategory.Grass: result.GrassPropCount++; break;
+                                    case PropCategory.Rocks: result.RockPropCount++; break;
+                                    case PropCategory.Debris: result.DebrisPropCount++; break;
+                                }
+
+                                dominantPreviewCat = UpdateDominantPreviewCategory(dominantPreviewCat, placement.Category);
+                            }
+                        }
+                    }
+
+                    result.CellPropCount[gx, gz] = (byte)cellPlacedCount;
+                    result.CellPropPreviewCategory[gx, gz] = dominantPreviewCat;
+                }
+            }
+
+            result.TotalPropCount = result.Props.Count;
+            result.UniquePropAssetCount = uniquePropGuids.Count;
+        }
+
+        private static bool TryPlacePropInCell(
+            PropDef prop,
+            int gx,
+            int gz,
+            float surfaceTopY,
+            int seed,
+            int baseSalt,
+            Span<float> placedX,
+            Span<float> placedZ,
+            Span<float> placedRadius,
+            ref int placedCount,
+            out PropPlacement placement)
+        {
+            placement = default;
+            if (placedCount >= 8)
+                return false;
+
+            float maxJitter = prop.IsLarge ? LargePropMaxJitter : SmallPropMaxJitter;
+            float cellOriginX = gx * TerrainGenerationResult.TileFootprintUnits;
+            float cellOriginZ = gz * TerrainGenerationResult.TileFootprintUnits;
+            float minWorldX = cellOriginX + CellMinInset;
+            float maxWorldX = cellOriginX + CellMaxInset;
+            float minWorldZ = cellOriginZ + CellMinInset;
+            float maxWorldZ = cellOriginZ + CellMaxInset;
+
+            float radius = Math.Clamp(prop.FootprintRadius, 0.16f, 0.85f);
+            const int MaxRetries = 6;
+
+            for (int attempt = 0; attempt < MaxRetries; attempt++)
+            {
+                int salt = baseSalt + attempt * 11;
+                float jx = (PerlinNoise2D.Hash01(seed, gx, gz, salt) * 2f - 1f) * maxJitter;
+                float jz = (PerlinNoise2D.Hash01(seed, gx, gz, salt + 3) * 2f - 1f) * maxJitter;
+
+                float candX = PerlinNoise2D.Clamp(cellOriginX + 1.0f + jx, minWorldX, maxWorldX);
+                float candZ = PerlinNoise2D.Clamp(cellOriginZ + 1.0f + jz, minWorldZ, maxWorldZ);
+
+                bool overlaps = false;
+                for (int i = 0; i < placedCount; i++)
+                {
+                    float dx = candX - placedX[i];
+                    float dz = candZ - placedZ[i];
+                    float minSep = Math.Clamp((radius + placedRadius[i]) * 0.55f, 0.34f, 0.82f);
+                    if (dx * dx + dz * dz < minSep * minSep)
+                    {
+                        overlaps = true;
+                        break;
+                    }
+                }
+
+                if (overlaps)
+                    continue;
+
+                // Snap to 0.01u grid matching TaleSpire's Pos54Bits10 prop precision
+                float relX = (float)Math.Round(candX * 100f) / 100f;
+                float relZ = (float)Math.Round(candZ * 100f) / 100f;
+                float relY = (float)Math.Round(Math.Max(0f, surfaceTopY + prop.EmbedY) * 100f) / 100f;
+                byte rot = (byte)((uint)(PerlinNoise2D.Hash01(seed, gx, gz, salt + 7) * 24f) % 24u);
+
+                placedX[placedCount] = relX;
+                placedZ[placedCount] = relZ;
+                placedRadius[placedCount] = radius;
+                placedCount++;
+
+                placement = new PropPlacement
+                {
+                    AssetId = prop.AssetId,
+                    GridX = gx,
+                    GridZ = gz,
+                    RelX = relX,
+                    RelY = relY,
+                    RelZ = relZ,
+                    RotationCode = rot,
+                    Category = prop.Category,
+                    AssetName = prop.AssetName
+                };
+                return true;
+            }
+
+            return false;
+        }
+
+        private static PropDef PickWeightedProp(
+            IReadOnlyList<PropDef> pool,
+            bool allowLarge,
+            int seed,
+            int gx,
+            int gz,
+            int salt)
+        {
+            if (pool == null || pool.Count == 0)
+                return null;
+
+            float totalWeight = 0f;
+            for (int i = 0; i < pool.Count; i++)
+            {
+                var p = pool[i];
+                if (!allowLarge && p.IsLarge)
+                    continue;
+                totalWeight += Math.Max(0.01f, p.Weight);
+            }
+
+            if (totalWeight <= 1e-5f)
+                return null;
+
+            float pick = PerlinNoise2D.Hash01(seed, gx, gz, salt) * totalWeight;
+            float accum = 0f;
+            PropDef lastEligible = null;
+
+            for (int i = 0; i < pool.Count; i++)
+            {
+                var p = pool[i];
+                if (!allowLarge && p.IsLarge)
+                    continue;
+
+                lastEligible = p;
+                accum += Math.Max(0.01f, p.Weight);
+                if (pick <= accum)
+                    return p;
+            }
+
+            return lastEligible;
+        }
+
+        private static int StochasticCount(float expected, int seed, int gx, int gz, int salt)
+        {
+            if (expected <= 0f)
+                return 0;
+
+            int whole = (int)Math.Floor(expected);
+            float frac = expected - whole;
+            if (frac > 1e-4f && PerlinNoise2D.Hash01(seed, gx, gz, salt) < frac)
+                whole++;
+            return whole;
+        }
+
+        private static void FillSpawnOrder(PropCategory priority, Span<PropCategory> order)
+        {
+            if (priority == PropCategory.AllBiome)
+            {
+                order[0] = PropCategory.Trees;
+                order[1] = PropCategory.Rocks;
+                order[2] = PropCategory.Debris;
+                order[3] = PropCategory.Grass;
+                return;
+            }
+
+            order[0] = priority;
+            int idx = 1;
+            PropCategory[] defaults = { PropCategory.Trees, PropCategory.Rocks, PropCategory.Debris, PropCategory.Grass };
+            for (int i = 0; i < 4; i++)
+            {
+                if (defaults[i] != priority)
+                    order[idx++] = defaults[i];
+            }
+        }
+
+        private static byte UpdateDominantPreviewCategory(byte current, PropCategory candidate)
+        {
+            byte cand = (byte)candidate;
+            if (current == 0)
+                return cand;
+
+            // Visual priority on map preview: Trees > Rocks > Debris > Grass
+            int curPrio = CategoryPreviewPriority(current);
+            int candPrio = CategoryPreviewPriority(cand);
+            return candPrio > curPrio ? cand : current;
+        }
+
+        private static int CategoryPreviewPriority(byte cat)
+        {
+            switch ((PropCategory)cat)
+            {
+                case PropCategory.Trees: return 4;
+                case PropCategory.Rocks: return 3;
+                case PropCategory.Debris: return 2;
+                case PropCategory.Grass: return 1;
+                default: return 0;
+            }
+        }
+
+        private static void GetBiomeCategoryMultipliers(
+            BiomeId biome,
+            out float trees,
+            out float grass,
+            out float rocks,
+            out float debris)
+        {
+            switch (biome)
+            {
+                case BiomeId.Jungle:
+                    trees = 1.65f; grass = 1.55f; rocks = 0.60f; debris = 1.10f;
+                    break;
+                case BiomeId.Grassland:
+                    trees = 0.85f; grass = 1.15f; rocks = 0.55f; debris = 0.75f;
+                    break;
+                case BiomeId.Swamp:
+                    trees = 1.10f; grass = 1.45f; rocks = 0.60f; debris = 1.20f;
+                    break;
+                case BiomeId.Desert:
+                    trees = 0.45f; grass = 0.45f; rocks = 1.05f; debris = 0.90f;
+                    break;
+                case BiomeId.Snow:
+                    trees = 0.75f; grass = 0.35f; rocks = 1.10f; debris = 0.65f;
+                    break;
+                case BiomeId.RockyHighlands:
+                    trees = 0.40f; grass = 0.35f; rocks = 1.75f; debris = 1.00f;
+                    break;
+                case BiomeId.Volcanic:
+                    trees = 0.35f; grass = 0.45f; rocks = 1.65f; debris = 1.15f;
+                    break;
+                case BiomeId.AncientRuins:
+                    trees = 0.70f; grass = 0.85f; rocks = 0.85f; debris = 1.85f;
+                    break;
+                case BiomeId.Aberration:
+                    trees = 0.90f; grass = 1.30f; rocks = 1.35f; debris = 1.25f;
+                    break;
+                default:
+                    trees = 1.0f; grass = 1.0f; rocks = 1.0f; debris = 1.0f;
+                    break;
+            }
+        }
+    }
+}

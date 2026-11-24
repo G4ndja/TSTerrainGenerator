@@ -17,12 +17,15 @@ namespace TSTerrainGenerator.Core
         public SurfaceTile2x2Def TopTile;
         public byte RotationCode;
         public bool IsWater;
+        public bool IsManualWater;
         public int ColumnStackCount;
         public bool IsRoad;
         public bool IsManualRoad;
         public bool IsRoadShoulder;
         public RoadTileDef RoadTile;
         public RoadMaterial RoadMaterial;
+
+        public int TopStep => ElevationStep;
     }
 
     public struct PlacedTile2x2
@@ -48,17 +51,28 @@ namespace TSTerrainGenerator.Core
         public int Depth2x2 { get; }
         public TerrainCell2x2[,] Cells { get; }
         public List<PlacedTile2x2> PlacedTiles { get; }
+        public List<PropPlacement> Props { get; }
         public Dictionary<BiomeId, int> BiomeCellCounts { get; }
         public float[,] BaseNormalizedHeightGrid { get; }
         public float[,] NormalizedHeightGrid { get; }
+        public byte[,] CellPropPreviewCategory { get; }
+        public byte[,] CellPropCount { get; }
         public int WaterCellCount { get; set; }
+        public int ManualWaterCellCount { get; set; }
         public int RoadCellCount { get; set; }
+        public int TotalPropCount { get; set; }
+        public int TreePropCount { get; set; }
+        public int GrassPropCount { get; set; }
+        public int RockPropCount { get; set; }
+        public int DebrisPropCount { get; set; }
         public int MinElevationStep { get; set; }
         public int MaxElevationStep { get; set; }
         public int UniqueTileAssetCount { get; set; }
+        public int UniquePropAssetCount { get; set; }
 
         public int SurfaceCellCount => Width2x2 * Depth2x2;
         public int TotalPlacedTileCount => PlacedTiles.Count;
+        public int TotalPlaceableCount => PlacedTiles.Count + Props.Count;
         public float WorldWidthUnits => Width2x2 * TileFootprintUnits;
         public float WorldDepthUnits => Depth2x2 * TileFootprintUnits;
         public float MaxWorldHeightUnits => MaxElevationStep * TileStepHeightUnits;
@@ -71,18 +85,22 @@ namespace TSTerrainGenerator.Core
             Cells = new TerrainCell2x2[width2x2, depth2x2];
             BaseNormalizedHeightGrid = new float[width2x2, depth2x2];
             NormalizedHeightGrid = new float[width2x2, depth2x2];
+            CellPropPreviewCategory = new byte[width2x2, depth2x2];
+            CellPropCount = new byte[width2x2, depth2x2];
             PlacedTiles = new List<PlacedTile2x2>(width2x2 * depth2x2 * 2);
+            Props = new List<PropPlacement>(width2x2 * depth2x2);
             BiomeCellCounts = new Dictionary<BiomeId, int>();
         }
 
         /// <summary>
         /// Renders a 2D preview pixel buffer (Width2x2 * Depth2x2) for the UI RawImage / Texture2D.
-        /// Highlights medieval roads with distinct material colors, hillshade, and subtle road borders.
+        /// Highlights painted/procedural water, medieval roads with subtle borders, and prop dots when ShowPropsOnPreview is enabled.
         /// </summary>
         public RgbColor[] RenderPreviewPixels(PreviewRenderMode mode)
         {
             var pixels = new RgbColor[Width2x2 * Depth2x2];
             int stepSpan = Math.Max(1, MaxElevationStep - MinElevationStep);
+            bool showPropDots = SettingsSnapshot != null && SettingsSnapshot.EnableProps && SettingsSnapshot.ShowPropsOnPreview;
 
             for (int gz = 0; gz < Depth2x2; gz++)
             {
@@ -101,13 +119,32 @@ namespace TSTerrainGenerator.Core
                             (gz + 1 < Depth2x2 && !Cells[gx, gz + 1].IsRoad);
                     }
 
+                    bool isWaterShoreEdge = false;
+                    if (cell.IsWater)
+                    {
+                        isWaterShoreEdge =
+                            (gx > 0 && !Cells[gx - 1, gz].IsWater) ||
+                            (gx + 1 < Width2x2 && !Cells[gx + 1, gz].IsWater) ||
+                            (gz > 0 && !Cells[gx, gz - 1].IsWater) ||
+                            (gz + 1 < Depth2x2 && !Cells[gx, gz + 1].IsWater);
+                    }
+
                     if (mode == PreviewRenderMode.Heightmap)
                     {
                         float h = (cell.ElevationStep - MinElevationStep) / (float)stepSpan;
                         byte v = (byte)Math.Clamp((int)Math.Round(28 + h * 220f), 0, 255);
-                        RgbColor heightCol = cell.IsWater
-                            ? new RgbColor(46, 118, 192)
-                            : new RgbColor(v, v, (byte)Math.Min(255, v + 10));
+                        RgbColor heightCol;
+                        if (cell.IsWater)
+                        {
+                            // Shade painted mountain streams/rivers by elevation so flow direction is readable
+                            heightCol = cell.IsManualWater
+                                ? RgbColor.Lerp(new RgbColor(36, 108, 188), new RgbColor(102, 194, 246), h)
+                                : new RgbColor(46, 118, 192);
+                        }
+                        else
+                        {
+                            heightCol = new RgbColor(v, v, (byte)Math.Min(255, v + 10));
+                        }
 
                         if (cell.IsRoad)
                         {
@@ -124,21 +161,29 @@ namespace TSTerrainGenerator.Core
 
                     if (mode == PreviewRenderMode.BiomeMask)
                     {
+                        RgbColor maskCol;
                         if (cell.IsRoad)
                         {
                             var mat = RoadCatalog.GetMaterial(cell.RoadMaterial);
-                            pixels[idx] = isRoadBorder
+                            maskCol = isRoadBorder
                                 ? RgbColor.Lerp(mat.PreviewColor, mat.BorderColor, 0.34f)
                                 : mat.PreviewColor;
                         }
                         else if (cell.IsWater)
                         {
-                            pixels[idx] = BiomeCatalog.WaterTile2x2.PreviewColor;
+                            maskCol = isWaterShoreEdge
+                                ? new RgbColor(74, 152, 220)
+                                : BiomeCatalog.WaterTile2x2.PreviewColor;
                         }
                         else
                         {
-                            pixels[idx] = BiomeCatalog.GetBiome(cell.ResolvedBiome).AccentColor;
+                            maskCol = BiomeCatalog.GetBiome(cell.ResolvedBiome).AccentColor;
                         }
+
+                        if (showPropDots && !cell.IsRoad && CellPropCount[gx, gz] > 0)
+                            maskCol = ApplyPropPreviewDot(maskCol, (PropCategory)CellPropPreviewCategory[gx, gz], CellPropCount[gx, gz], 0.55f);
+
+                        pixels[idx] = maskCol;
                         continue;
                     }
 
@@ -149,6 +194,16 @@ namespace TSTerrainGenerator.Core
                         baseCol = cell.RoadTile != null ? cell.RoadTile.PreviewColor : mat.PreviewColor;
                         if (isRoadBorder)
                             baseCol = RgbColor.Lerp(baseCol, mat.BorderColor, 0.28f);
+                    }
+                    else if (cell.IsWater)
+                    {
+                        float h = (cell.ElevationStep - MinElevationStep) / (float)stepSpan;
+                        RgbColor waterCol = cell.IsManualWater
+                            ? RgbColor.Lerp(new RgbColor(42, 124, 198), new RgbColor(72, 168, 228), h * 0.65f)
+                            : BiomeCatalog.WaterTile2x2.PreviewColor;
+                        if (isWaterShoreEdge)
+                            waterCol = RgbColor.Lerp(waterCol, new RgbColor(118, 196, 238), 0.22f);
+                        baseCol = waterCol;
                     }
                     else
                     {
@@ -170,13 +225,33 @@ namespace TSTerrainGenerator.Core
                     float finalFactor = PerlinNoise2D.Clamp(shade + elevBoost, 0.58f, 1.32f);
 
                     if (cell.IsWater)
-                        finalFactor = 0.96f;
+                        finalFactor = cell.IsManualWater ? PerlinNoise2D.Clamp(0.92f + (-dx * 0.06f + dz * 0.06f), 0.84f, 1.12f) : 0.96f;
 
-                    pixels[idx] = baseCol.Scale(finalFactor);
+                    RgbColor shadedCol = baseCol.Scale(finalFactor);
+
+                    if (showPropDots && !cell.IsRoad && CellPropCount[gx, gz] > 0)
+                        shadedCol = ApplyPropPreviewDot(shadedCol, (PropCategory)CellPropPreviewCategory[gx, gz], CellPropCount[gx, gz], 1.0f);
+
+                    pixels[idx] = shadedCol;
                 }
             }
 
             return pixels;
+        }
+
+        private static RgbColor ApplyPropPreviewDot(RgbColor baseColor, PropCategory cat, byte count, float strengthScale)
+        {
+            RgbColor dotCol = PropCatalog.GetCategoryPreviewColor(cat);
+            float baseWeight;
+            switch (cat)
+            {
+                case PropCategory.Trees: baseWeight = count >= 2 ? 0.46f : 0.38f; break;
+                case PropCategory.Rocks: baseWeight = 0.30f; break;
+                case PropCategory.Debris: baseWeight = 0.28f; break;
+                case PropCategory.Grass: baseWeight = 0.18f; break;
+                default: baseWeight = 0.22f; break;
+            }
+            return RgbColor.Lerp(baseColor, dotCol, PerlinNoise2D.Clamp01(baseWeight * strengthScale));
         }
     }
 
@@ -208,9 +283,13 @@ namespace TSTerrainGenerator.Core
             var tileMicroNoise = new PerlinNoise2D(settings.Seed ^ 0x7F4A7C15);
 
             var combinedHeight = new float[w, d];
+            var stepFloat = new float[w, d];
             var waterMask = new bool[w, d];
+            var isManualWater = new bool[w, d];
+            var forcedDry = new bool[w, d];
             bool applyHeightOverlay = overlay != null && overlay.HasHeightEdits;
             bool applyBiomeOverlay = overlay != null && overlay.HasBiomeEdits;
+            bool applyWaterOverlay = overlay != null && overlay.HasWaterEdits;
 
             // Pass 1a: Evaluate base procedural Perlin heightfield, apply overlay height deltas, and preliminary water mask
             for (int gz = 0; gz < d; gz++)
@@ -236,21 +315,40 @@ namespace TSTerrainGenerator.Core
                         : baseH01;
 
                     combinedHeight[gx, gz] = h01;
+                    stepFloat[gx, gz] = h01 * settings.MaxElevationSteps;
 
                     int preStep = settings.MaxElevationSteps > 0
-                        ? Math.Clamp((int)Math.Round(h01 * settings.MaxElevationSteps), 0, settings.MaxElevationSteps)
+                        ? Math.Clamp((int)Math.Round(stepFloat[gx, gz]), 0, settings.MaxElevationSteps)
                         : 0;
                     waterMask[gx, gz] = settings.EnableWaterLevel && preStep <= settings.WaterLevelStep;
                 }
             }
 
+            // Pass 1a-water: Apply painted Stream / River / Lake / WaterErase BEFORE road pathfinding
+            // so A* auto-roads avoid painted water (unless RoadAllowBridgesOverWater is enabled).
+            int maxWaterTargetStep = 0;
+            if (applyWaterOverlay)
+            {
+                maxWaterTargetStep = ApplyManualWaterOverlay(
+                    settings,
+                    overlay,
+                    combinedHeight,
+                    stepFloat,
+                    waterMask,
+                    isManualWater,
+                    forcedDry,
+                    w,
+                    d);
+            }
+
             // Pass 1b: Generate auto-roads, merge manual road paint/erase overlay, smooth road profile & grade shoulders
-            RoadNetworkResult roadNet = RoadGenerator.Generate(settings, combinedHeight, waterMask, overlay);
+            RoadNetworkResult roadNet = RoadGenerator.Generate(settings, combinedHeight, waterMask, overlay, stepFloat);
             bool hasRoads = roadNet.HasAnyRoads;
 
-            int maxAllowedStep = hasRoads
-                ? Math.Min(36, Math.Max(settings.MaxElevationSteps, 0) + Math.Max(0, settings.RoadElevationOffsetSteps))
-                : settings.MaxElevationSteps;
+            int maxAllowedStep = Math.Max(settings.MaxElevationSteps, maxWaterTargetStep);
+            if (hasRoads)
+                maxAllowedStep = Math.Max(maxAllowedStep, Math.Max(settings.MaxElevationSteps, 0) + Math.Max(0, settings.RoadElevationOffsetSteps));
+            maxAllowedStep = Math.Min(36, Math.Max(0, maxAllowedStep));
 
             int minStep = int.MaxValue;
             int maxStep = int.MinValue;
@@ -269,17 +367,32 @@ namespace TSTerrainGenerator.Core
 
                     float continuousStep = hasRoads
                         ? roadNet.FinalStepFloat[gx, gz]
-                        : combinedHeight[gx, gz] * settings.MaxElevationSteps;
+                        : stepFloat[gx, gz];
 
                     int step = maxAllowedStep > 0
                         ? Math.Clamp((int)Math.Round(continuousStep), 0, maxAllowedStep)
                         : 0;
 
                     bool isWater = false;
-                    if (!isRoad && settings.EnableWaterLevel && step <= settings.WaterLevelStep)
+                    bool cellManualWater = false;
+                    if (!isRoad)
                     {
-                        step = settings.WaterLevelStep;
-                        isWater = true;
+                        if (forcedDry[gx, gz])
+                        {
+                            isWater = false;
+                            if (settings.EnableWaterLevel && step <= settings.WaterLevelStep)
+                                step = Math.Min(Math.Max(maxAllowedStep, settings.WaterLevelStep + 1), settings.WaterLevelStep + 1);
+                        }
+                        else if (isManualWater[gx, gz])
+                        {
+                            isWater = true;
+                            cellManualWater = true;
+                        }
+                        else if (settings.EnableWaterLevel && step <= settings.WaterLevelStep)
+                        {
+                            step = settings.WaterLevelStep;
+                            isWater = true;
+                        }
                     }
 
                     float normHeightForGrid;
@@ -370,6 +483,7 @@ namespace TSTerrainGenerator.Core
                         TopTile = topTile,
                         RotationCode = rotCode,
                         IsWater = isWater,
+                        IsManualWater = cellManualWater,
                         ColumnStackCount = 1,
                         IsRoad = isRoad,
                         IsManualRoad = isManualRoad,
@@ -387,6 +501,8 @@ namespace TSTerrainGenerator.Core
                     if (isWater)
                     {
                         result.WaterCellCount++;
+                        if (cellManualWater)
+                            result.ManualWaterCellCount++;
                     }
                     else
                     {
@@ -400,8 +516,8 @@ namespace TSTerrainGenerator.Core
             result.MaxElevationStep = maxStep == int.MinValue ? 0 : maxStep;
 
             // Pass 2: Build 2x2 tile placement list with full 8-neighbor 1-slab under-support
-            // (covering raised road embankments, recessed road cut banks, shoreline banks, AND
-            // double-stacked half-thickness Cobblestone + Rock foundation so ZERO vertical gaps ever appear).
+            // (covering raised road embankments, recessed road cut banks, shoreline banks, mountain stream waterfalls / perched lakes,
+            // AND double-stacked half-thickness Cobblestone + Rock foundation so ZERO vertical gaps ever appear).
             var uniqueGuids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             int extraOverlap = Math.Max(0, settings.UnderSlabOverlapLayers - 1);
 
@@ -413,7 +529,7 @@ namespace TSTerrainGenerator.Core
                     int topStep = cell.ElevationStep;
                     int bottomStep = topStep;
 
-                    if (settings.FillVerticalGaps && !cell.IsWater && topStep > 0)
+                    if (settings.FillVerticalGaps && topStep > 0)
                     {
                         int minNeighborStep = topStep;
 
@@ -436,9 +552,9 @@ namespace TSTerrainGenerator.Core
                                 ref TerrainCell2x2 nb = ref result.Cells[nx, nz];
                                 int nbEffectiveStep = nb.ElevationStep;
 
-                                // If a land/road cell borders a water cell, extend 1 step below the water surface
+                                // If a non-water (land/road) cell borders a water cell, extend 1 step below the water surface
                                 // so shoreline banks and road causeway piers seal cleanly beneath the water tile edge.
-                                if (nb.IsWater && nbEffectiveStep > 0)
+                                if (!cell.IsWater && nb.IsWater && nbEffectiveStep > 0)
                                     nbEffectiveStep = nbEffectiveStep - 1;
 
                                 if (nbEffectiveStep < minNeighborStep)
@@ -547,7 +663,287 @@ namespace TSTerrainGenerator.Core
             }
 
             result.UniqueTileAssetCount = uniqueGuids.Count;
+
+            // Pass 3: Populate procedural & brush-painted Medieval Fantasy biome props flush on 2x2 top surfaces
+            PropGenerator.PopulateProps(result, settings, overlay);
+
             return result;
+        }
+
+        private static int ApplyManualWaterOverlay(
+            TerrainGenSettings settings,
+            TerrainPaintOverlay overlay,
+            float[,] combinedHeight,
+            float[,] stepFloat,
+            bool[,] waterMask,
+            bool[,] isManualWater,
+            bool[,] forcedDry,
+            int w,
+            int d)
+        {
+            byte[,] mask = overlay.ManualWaterMask;
+            short[,] targetSteps = overlay.ManualWaterTargetStep;
+            var channelCells = new List<(int x, int z)>(128);
+            var bankSeeds = new List<(int x, int z, byte kind)>(128);
+            int maxTargetStep = 0;
+
+            // Precompute fallback lake elevation for any lake cells that didn't specify a concrete ManualWaterTargetStep
+            var visitedLake = new bool[w, d];
+            var resolvedLakeStep = new int[w, d];
+            for (int gz = 0; gz < d; gz++)
+                for (int gx = 0; gx < w; gx++)
+                    resolvedLakeStep[gx, gz] = -1;
+
+            int[] orthoDx = { 0, 1, 0, -1 };
+            int[] orthoDz = { 1, 0, -1, 0 };
+
+            for (int gz = 0; gz < d; gz++)
+            {
+                for (int gx = 0; gx < w; gx++)
+                {
+                    if (mask[gx, gz] != TerrainPaintOverlay.WaterMaskLake || visitedLake[gx, gz])
+                        continue;
+
+                    if (targetSteps[gx, gz] != TerrainPaintOverlay.WaterTargetStepAuto)
+                    {
+                        int concrete = Math.Clamp((int)targetSteps[gx, gz], 0, 36);
+                        resolvedLakeStep[gx, gz] = concrete;
+                        visitedLake[gx, gz] = true;
+                        continue;
+                    }
+
+                    // BFS connected auto-elevation lake patch so it gets a single flat water surface
+                    var comp = new List<(int x, int z)>();
+                    var queue = new Queue<(int x, int z)>();
+                    visitedLake[gx, gz] = true;
+                    queue.Enqueue((gx, gz));
+                    float sumH = 0f;
+                    int explicitStep = -1;
+
+                    while (queue.Count > 0)
+                    {
+                        var cur = queue.Dequeue();
+                        comp.Add(cur);
+                        sumH += stepFloat[cur.x, cur.z];
+                        if (targetSteps[cur.x, cur.z] != TerrainPaintOverlay.WaterTargetStepAuto)
+                            explicitStep = Math.Clamp((int)targetSteps[cur.x, cur.z], 0, 36);
+
+                        for (int dir = 0; dir < 4; dir++)
+                        {
+                            int nx = cur.x + orthoDx[dir];
+                            int nz = cur.z + orthoDz[dir];
+                            if ((uint)nx >= (uint)w || (uint)nz >= (uint)d) continue;
+                            if (visitedLake[nx, nz] || mask[nx, nz] != TerrainPaintOverlay.WaterMaskLake) continue;
+                            visitedLake[nx, nz] = true;
+                            queue.Enqueue((nx, nz));
+                        }
+                    }
+
+                    int flatStep = explicitStep >= 0
+                        ? explicitStep
+                        : Math.Max(0, (int)Math.Round(sumH / Math.Max(1, comp.Count) - 1.0f));
+
+                    for (int i = 0; i < comp.Count; i++)
+                        resolvedLakeStep[comp[i].x, comp[i].z] = flatStep;
+                }
+            }
+
+            // Apply erase, lake, stream, and river edits
+            for (int gz = 0; gz < d; gz++)
+            {
+                for (int gx = 0; gx < w; gx++)
+                {
+                    byte m = mask[gx, gz];
+                    if (m == TerrainPaintOverlay.WaterMaskNone)
+                        continue;
+
+                    if (m == TerrainPaintOverlay.WaterMaskErase)
+                    {
+                        forcedDry[gx, gz] = true;
+                        waterMask[gx, gz] = false;
+                        if (settings.EnableWaterLevel && stepFloat[gx, gz] < settings.WaterLevelStep + 1f)
+                            stepFloat[gx, gz] = settings.WaterLevelStep + 1f;
+                    }
+                    else if (m == TerrainPaintOverlay.WaterMaskLake)
+                    {
+                        int lakeStep = resolvedLakeStep[gx, gz] >= 0
+                            ? resolvedLakeStep[gx, gz]
+                            : Math.Max(0, (int)Math.Round(stepFloat[gx, gz] - 1f));
+                        stepFloat[gx, gz] = lakeStep;
+                        waterMask[gx, gz] = true;
+                        isManualWater[gx, gz] = true;
+                        bankSeeds.Add((gx, gz, m));
+                        if (lakeStep > maxTargetStep)
+                            maxTargetStep = lakeStep;
+                    }
+                    else if (m == TerrainPaintOverlay.WaterMaskStream)
+                    {
+                        stepFloat[gx, gz] = Math.Max(0f, stepFloat[gx, gz] - 1.0f);
+                        waterMask[gx, gz] = true;
+                        isManualWater[gx, gz] = true;
+                        channelCells.Add((gx, gz));
+                        bankSeeds.Add((gx, gz, m));
+                    }
+                    else if (m == TerrainPaintOverlay.WaterMaskRiver)
+                    {
+                        stepFloat[gx, gz] = Math.Max(0f, stepFloat[gx, gz] - 2.0f);
+                        waterMask[gx, gz] = true;
+                        isManualWater[gx, gz] = true;
+                        channelCells.Add((gx, gz));
+                        bankSeeds.Add((gx, gz, m));
+                    }
+                }
+            }
+
+            // Smooth connected Stream & River channels longitudinally (keeping flat Lake cells pinned)
+            if (channelCells.Count > 1)
+            {
+                var nextChannel = new float[w, d];
+                const int ChannelSmoothIters = 5;
+
+                for (int iter = 0; iter < ChannelSmoothIters; iter++)
+                {
+                    for (int i = 0; i < channelCells.Count; i++)
+                    {
+                        int gx = channelCells[i].x;
+                        int gz = channelCells[i].z;
+                        float sum = stepFloat[gx, gz] * 2.0f;
+                        float wt = 2.0f;
+
+                        for (int dz = -1; dz <= 1; dz++)
+                        {
+                            int nz = gz + dz;
+                            if ((uint)nz >= (uint)d) continue;
+                            for (int dx = -1; dx <= 1; dx++)
+                            {
+                                if (dx == 0 && dz == 0) continue;
+                                int nx = gx + dx;
+                                if ((uint)nx >= (uint)w) continue;
+                                if (!isManualWater[nx, nz]) continue;
+
+                                float kw = (dx == 0 || dz == 0) ? 1.0f : 0.6f;
+                                sum += stepFloat[nx, nz] * kw;
+                                wt += kw;
+                            }
+                        }
+
+                        nextChannel[gx, gz] = sum / wt;
+                    }
+
+                    for (int i = 0; i < channelCells.Count; i++)
+                    {
+                        int gx = channelCells[i].x;
+                        int gz = channelCells[i].z;
+                        stepFloat[gx, gz] = nextChannel[gx, gz];
+                    }
+                }
+            }
+
+            // Gentle shoreline bank grading (radius 1 for Stream, radius 2 for River/Lake) onto adjacent non-water land
+            if (bankSeeds.Count > 0)
+            {
+                var distGrid = new int[w, d];
+                var bankKind = new byte[w, d];
+                var targetWaterStep = new float[w, d];
+
+                for (int gz = 0; gz < d; gz++)
+                    for (int gx = 0; gx < w; gx++)
+                        distGrid[gx, gz] = -1;
+
+                var currentRing = new List<(int x, int z)>(bankSeeds.Count);
+                var nextRing = new List<(int x, int z)>(bankSeeds.Count);
+
+                for (int i = 0; i < bankSeeds.Count; i++)
+                {
+                    var s = bankSeeds[i];
+                    distGrid[s.x, s.z] = 0;
+                    bankKind[s.x, s.z] = s.kind;
+                    targetWaterStep[s.x, s.z] = stepFloat[s.x, s.z];
+                    currentRing.Add((s.x, s.z));
+                }
+
+                for (int ring = 1; ring <= 2; ring++)
+                {
+                    nextRing.Clear();
+                    for (int i = 0; i < currentRing.Count; i++)
+                    {
+                        int cx = currentRing[i].x;
+                        int cz = currentRing[i].z;
+                        byte seedKind = bankKind[cx, cz];
+                        // Streams only grade 1 cell out; Rivers and Lakes grade 2 cells out
+                        if (ring == 2 && seedKind == TerrainPaintOverlay.WaterMaskStream)
+                            continue;
+
+                        for (int dir = 0; dir < 4; dir++)
+                        {
+                            int nx = cx + orthoDx[dir];
+                            int nz = cz + orthoDz[dir];
+                            if ((uint)nx >= (uint)w || (uint)nz >= (uint)d) continue;
+                            if (distGrid[nx, nz] != -1 || waterMask[nx, nz] || forcedDry[nx, nz]) continue;
+
+                            distGrid[nx, nz] = ring;
+                            bankKind[nx, nz] = seedKind;
+                            nextRing.Add((nx, nz));
+                        }
+                    }
+
+                    if (nextRing.Count == 0)
+                        break;
+
+                    for (int i = 0; i < nextRing.Count; i++)
+                    {
+                        int gx = nextRing[i].x;
+                        int gz = nextRing[i].z;
+
+                        float sum = 0f;
+                        float wt = 0f;
+                        for (int dz = -1; dz <= 1; dz++)
+                        {
+                            int nz = gz + dz;
+                            if ((uint)nz >= (uint)d) continue;
+                            for (int dx = -1; dx <= 1; dx++)
+                            {
+                                if (dx == 0 && dz == 0) continue;
+                                int nx = gx + dx;
+                                if ((uint)nx >= (uint)w) continue;
+                                if (distGrid[nx, nz] != ring - 1) continue;
+
+                                float kw = (dx == 0 || dz == 0) ? 1.0f : 0.6f;
+                                sum += targetWaterStep[nx, nz] * kw;
+                                wt += kw;
+                            }
+                        }
+
+                        float refWaterStep = wt > 1e-5f ? (sum / wt) : stepFloat[gx, gz];
+                        targetWaterStep[gx, gz] = refWaterStep;
+
+                        float desiredBank = refWaterStep + 1.0f;
+                        float orig = stepFloat[gx, gz];
+                        if (orig > desiredBank)
+                        {
+                            float blend = ring == 1
+                                ? (bankKind[gx, gz] == TerrainPaintOverlay.WaterMaskStream ? 0.28f : 0.45f)
+                                : 0.20f;
+                            stepFloat[gx, gz] = orig + (desiredBank - orig) * blend;
+                        }
+                    }
+
+                    var tmp = currentRing;
+                    currentRing = nextRing;
+                    nextRing = tmp;
+                }
+            }
+
+            // Keep combinedHeight synced with carved water/bank heights for A* pathfinding
+            if (settings.MaxElevationSteps > 0)
+            {
+                float invMax = 1f / settings.MaxElevationSteps;
+                for (int gz = 0; gz < d; gz++)
+                    for (int gx = 0; gx < w; gx++)
+                        combinedHeight[gx, gz] = PerlinNoise2D.Clamp01(stepFloat[gx, gz] * invMax);
+            }
+
+            return maxTargetStep;
         }
 
         private static int ComputeRoadNeighborMask4(bool[,] roadMask, int gx, int gz, int w, int d)

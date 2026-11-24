@@ -37,6 +37,7 @@ namespace TSTerrainGenerator.Core
     {
         public const int MinGridSize2x2 = 4;
         public const int MaxGridSize2x2 = 128; // 128x128 2x2 tiles = 256x256 standard 1x1 tiles
+        public const int RecommendedMaxPropsPerCell = 3;
 
         // Default Multi-Biome mask: Grassland, Jungle, Desert, Snow, Swamp, RockyHighlands
         public const uint DefaultMultiBiomeMask =
@@ -100,6 +101,18 @@ namespace TSTerrainGenerator.Core
         public bool RoadSmoothProfile = true;
         public bool RoadAllowBridgesOverWater = false;
 
+        // Procedural & painted medieval props (pure Medieval Fantasy pack)
+        public bool EnableProps = true;
+        public int MaxPropsPerCell = RecommendedMaxPropsPerCell; // 0..8, default 3 (e.g. 1 tree + 2 flora/rocks)
+        public float PropGlobalDensity = 0.55f;                  // 0..1
+        public float TreesPerCell = 0.30f;                       // 0..4
+        public float GrassPerCell = 0.85f;                       // 0..4
+        public float RocksPerCell = 0.25f;                       // 0..4
+        public float DebrisPerCell = 0.15f;                      // 0..4
+        public bool PropsAvoidRoads = true;
+        public bool PropsAvoidSteepSlopes = true;
+        public bool ShowPropsOnPreview = true;
+
         // Placement coordinates
         public bool PlaceAtCameraCenter = true;
         public float CustomOriginX = 0f;
@@ -150,6 +163,13 @@ namespace TSTerrainGenerator.Core
                 RoadType = RoadType.CountryRoad;
             if (!Enum.IsDefined(typeof(RoadMaterial), RoadMaterial))
                 RoadMaterial = RoadMaterial.GravelDirt;
+
+            MaxPropsPerCell = Math.Clamp(MaxPropsPerCell, 0, 8);
+            PropGlobalDensity = PerlinNoise2D.Clamp01(PropGlobalDensity);
+            TreesPerCell = PerlinNoise2D.Clamp(TreesPerCell, 0f, 4f);
+            GrassPerCell = PerlinNoise2D.Clamp(GrassPerCell, 0f, 4f);
+            RocksPerCell = PerlinNoise2D.Clamp(RocksPerCell, 0f, 4f);
+            DebrisPerCell = PerlinNoise2D.Clamp(DebrisPerCell, 0f, 4f);
         }
 
         public bool IsBiomeEnabledInMultiMode(BiomeId id)
@@ -259,6 +279,64 @@ namespace TSTerrainGenerator.Core
             RoadMaterial = preset.DefaultMaterial;
             RoadSmoothProfile = true;
             ClampAndValidate();
+        }
+
+        public void ApplyPropDensityPreset(int presetId)
+        {
+            switch (presetId)
+            {
+                case 0: // Лёгкий / Эко
+                    EnableProps = true;
+                    MaxPropsPerCell = 2;
+                    PropGlobalDensity = 0.35f;
+                    TreesPerCell = 0.18f;
+                    GrassPerCell = 0.50f;
+                    RocksPerCell = 0.18f;
+                    DebrisPerCell = 0.08f;
+                    break;
+
+                case 1: // Стандарт <= 3
+                    EnableProps = true;
+                    MaxPropsPerCell = RecommendedMaxPropsPerCell;
+                    PropGlobalDensity = 0.55f;
+                    TreesPerCell = 0.30f;
+                    GrassPerCell = 0.85f;
+                    RocksPerCell = 0.25f;
+                    DebrisPerCell = 0.15f;
+                    break;
+
+                case 2: // Густой лес <= 3
+                    EnableProps = true;
+                    MaxPropsPerCell = RecommendedMaxPropsPerCell;
+                    PropGlobalDensity = 0.85f;
+                    TreesPerCell = 0.70f;
+                    GrassPerCell = 1.45f;
+                    RocksPerCell = 0.35f;
+                    DebrisPerCell = 0.25f;
+                    break;
+
+                case 3: // Пусто
+                    EnableProps = false;
+                    PropGlobalDensity = 0f;
+                    TreesPerCell = 0f;
+                    GrassPerCell = 0f;
+                    RocksPerCell = 0f;
+                    DebrisPerCell = 0f;
+                    break;
+            }
+            ClampAndValidate();
+        }
+
+        public static string GetPropDensityPresetNameRu(int presetId)
+        {
+            switch (presetId)
+            {
+                case 0: return "Эко (≤2)";
+                case 1: return "Стандарт (≤3)";
+                case 2: return "Густой лес (≤3)";
+                case 3: return "Пусто";
+                default: return "Стандарт (≤3)";
+            }
         }
 
         public static string GetRoadTypeNameRu(RoadType roadType) => RoadCatalog.GetRoadTypeNameRu(roadType);

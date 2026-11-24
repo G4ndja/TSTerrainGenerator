@@ -168,7 +168,8 @@ namespace TSTerrainGenerator.TaleSpire
                         HideExpandedMap,
                         HandleModalPaintOverlayMutated,
                         HandleModalPreviewModeChanged,
-                        HandleModalGenerateOnBoardRequested);
+                        HandleModalGenerateOnBoardRequested,
+                        HandleModalSettingsMutated);
                     _expandedModalRoot.SetActive(false);
 
                     // 2. Vertical side-panel window (sortingOrder = 52, parked along screen edge)
@@ -213,7 +214,8 @@ namespace TSTerrainGenerator.TaleSpire
                         Hide,
                         _onSaveSettings,
                         OpenExpandedMap,
-                        HandlePanelTerrainUpdated);
+                        HandlePanelTerrainUpdated,
+                        HandlePanelSettingsChanged);
 
                     _windowRoot.SetActive(false);
                 }
@@ -311,6 +313,7 @@ namespace TSTerrainGenerator.TaleSpire
                     _panelView.PreviewTexture,
                     _panelView.CurrentPreviewMode,
                     initialTool);
+                _expandedModalView.SyncSettingsUI();
             }
             catch (Exception ex)
             {
@@ -367,6 +370,17 @@ namespace TSTerrainGenerator.TaleSpire
         {
             if (IsExpandedMapOpen && _expandedModalView != null && result != null)
                 _expandedModalView.RefreshFromTerrain(result, sharedTex, mode);
+        }
+
+        private void HandlePanelSettingsChanged()
+        {
+            if (_expandedModalView != null)
+                _expandedModalView.SyncSettingsUI();
+        }
+
+        private void HandleModalSettingsMutated()
+        {
+            _panelView?.SyncFromExternalSettings(rebuildPreview: true);
         }
 
         private void HandleModalPaintOverlayMutated()

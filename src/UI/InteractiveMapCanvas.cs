@@ -224,6 +224,41 @@ namespace TSTerrainGenerator.UI
             UpdateBrushVisuals();
         }
 
+        /// <summary>
+        /// Resolves the canonical brush ring tint color for any PaintToolMode,
+        /// including vivid cyan-blue for Water and category preview colors for Props.
+        /// </summary>
+        public static Color GetToolBrushColor(
+            PaintToolMode mode,
+            BiomeId selectedBiome = BiomeId.Grassland,
+            PropCategory selectedPropCategory = PropCategory.AllBiome)
+        {
+            switch (mode)
+            {
+                case PaintToolMode.HeightRaise: return new Color(0.40f, 0.94f, 0.56f, 1f);
+                case PaintToolMode.HeightLower: return new Color(0.98f, 0.52f, 0.36f, 1f);
+                case PaintToolMode.HeightFlatten: return new Color(0.36f, 0.88f, 0.96f, 1f);
+                case PaintToolMode.HeightSmooth: return new Color(0.64f, 0.78f, 1.00f, 1f);
+                case PaintToolMode.BiomePaint:
+                {
+                    RgbColor c = BiomeCatalog.GetBiome(selectedBiome).AccentColor;
+                    return UiTheme.Lighten(new Color(c.R / 255f, c.G / 255f, c.B / 255f, 1f), 0.14f);
+                }
+                case PaintToolMode.BiomeErase: return new Color(0.86f, 0.88f, 0.94f, 1f);
+                case PaintToolMode.RoadPaint: return UiTheme.Gold;
+                case PaintToolMode.RoadErase: return new Color(0.96f, 0.38f, 0.38f, 1f);
+                case PaintToolMode.WaterPaint: return new Color(0.20f, 0.80f, 1.00f, 1f);
+                case PaintToolMode.WaterErase: return new Color(0.95f, 0.72f, 0.40f, 1f);
+                case PaintToolMode.PropPaint:
+                {
+                    RgbColor c = PropCatalog.GetCategoryPreviewColor(selectedPropCategory);
+                    return UiTheme.Lighten(new Color(c.R / 255f, c.G / 255f, c.B / 255f, 1f), 0.18f);
+                }
+                case PaintToolMode.PropErase: return new Color(0.96f, 0.42f, 0.46f, 1f);
+                default: return UiTheme.TextSecondary;
+            }
+        }
+
         public void SetZoom(float zoom)
         {
             SetZoomInternal(zoom, null);
