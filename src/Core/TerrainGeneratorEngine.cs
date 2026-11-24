@@ -18,6 +18,11 @@ namespace TSTerrainGenerator.Core
         public byte RotationCode;
         public bool IsWater;
         public int ColumnStackCount;
+        public bool IsRoad;
+        public bool IsManualRoad;
+        public bool IsRoadShoulder;
+        public RoadTileDef RoadTile;
+        public RoadMaterial RoadMaterial;
     }
 
     public struct PlacedTile2x2
@@ -44,7 +49,10 @@ namespace TSTerrainGenerator.Core
         public TerrainCell2x2[,] Cells { get; }
         public List<PlacedTile2x2> PlacedTiles { get; }
         public Dictionary<BiomeId, int> BiomeCellCounts { get; }
+        public float[,] BaseNormalizedHeightGrid { get; }
+        public float[,] NormalizedHeightGrid { get; }
         public int WaterCellCount { get; set; }
+        public int RoadCellCount { get; set; }
         public int MinElevationStep { get; set; }
         public int MaxElevationStep { get; set; }
         public int UniqueTileAssetCount { get; set; }
@@ -61,12 +69,15 @@ namespace TSTerrainGenerator.Core
             Width2x2 = width2x2;
             Depth2x2 = depth2x2;
             Cells = new TerrainCell2x2[width2x2, depth2x2];
+            BaseNormalizedHeightGrid = new float[width2x2, depth2x2];
+            NormalizedHeightGrid = new float[width2x2, depth2x2];
             PlacedTiles = new List<PlacedTile2x2>(width2x2 * depth2x2 * 2);
             BiomeCellCounts = new Dictionary<BiomeId, int>();
         }
 
         /// <summary>
         /// Renders a 2D preview pixel buffer (Width2x2 * Depth2x2) for the UI RawImage / Texture2D.
+        /// Highlights medieval roads with distinct material colors, hillshade, and subtle road borders.
         /// </summary>
         public RgbColor[] RenderPreviewPixels(PreviewRenderMode mode)
         {
@@ -80,29 +91,71 @@ namespace TSTerrainGenerator.Core
                     ref TerrainCell2x2 cell = ref Cells[gx, gz];
                     int idx = gz * Width2x2 + gx;
 
+                    bool isRoadBorder = false;
+                    if (cell.IsRoad)
+                    {
+                        isRoadBorder =
+                            (gx > 0 && !Cells[gx - 1, gz].IsRoad) ||
+                            (gx + 1 < Width2x2 && !Cells[gx + 1, gz].IsRoad) ||
+                            (gz > 0 && !Cells[gx, gz - 1].IsRoad) ||
+                            (gz + 1 < Depth2x2 && !Cells[gx, gz + 1].IsRoad);
+                    }
+
                     if (mode == PreviewRenderMode.Heightmap)
                     {
                         float h = (cell.ElevationStep - MinElevationStep) / (float)stepSpan;
                         byte v = (byte)Math.Clamp((int)Math.Round(28 + h * 220f), 0, 255);
-                        if (cell.IsWater)
-                            pixels[idx] = new RgbColor(46, 118, 192);
+                        RgbColor heightCol = cell.IsWater
+                            ? new RgbColor(46, 118, 192)
+                            : new RgbColor(v, v, (byte)Math.Min(255, v + 10));
+
+                        if (cell.IsRoad)
+                        {
+                            var mat = RoadCatalog.GetMaterial(cell.RoadMaterial);
+                            RgbColor roadTint = isRoadBorder ? mat.BorderColor : new RgbColor(236, 188, 102);
+                            pixels[idx] = RgbColor.Lerp(heightCol, roadTint, isRoadBorder ? 0.48f : 0.42f);
+                        }
                         else
-                            pixels[idx] = new RgbColor(v, v, (byte)Math.Min(255, v + 10));
+                        {
+                            pixels[idx] = heightCol;
+                        }
                         continue;
                     }
 
                     if (mode == PreviewRenderMode.BiomeMask)
                     {
-                        if (cell.IsWater)
+                        if (cell.IsRoad)
+                        {
+                            var mat = RoadCatalog.GetMaterial(cell.RoadMaterial);
+                            pixels[idx] = isRoadBorder
+                                ? RgbColor.Lerp(mat.PreviewColor, mat.BorderColor, 0.34f)
+                                : mat.PreviewColor;
+                        }
+                        else if (cell.IsWater)
+                        {
                             pixels[idx] = BiomeCatalog.WaterTile2x2.PreviewColor;
+                        }
                         else
+                        {
                             pixels[idx] = BiomeCatalog.GetBiome(cell.ResolvedBiome).AccentColor;
+                        }
                         continue;
                     }
 
-                    RgbColor baseCol = cell.TopTile != null
-                        ? cell.TopTile.PreviewColor
-                        : BiomeCatalog.GetBiome(cell.ResolvedBiome).AccentColor;
+                    RgbColor baseCol;
+                    if (cell.IsRoad)
+                    {
+                        var mat = RoadCatalog.GetMaterial(cell.RoadMaterial);
+                        baseCol = cell.RoadTile != null ? cell.RoadTile.PreviewColor : mat.PreviewColor;
+                        if (isRoadBorder)
+                            baseCol = RgbColor.Lerp(baseCol, mat.BorderColor, 0.28f);
+                    }
+                    else
+                    {
+                        baseCol = cell.TopTile != null
+                            ? cell.TopTile.PreviewColor
+                            : BiomeCatalog.GetBiome(cell.ResolvedBiome).AccentColor;
+                    }
 
                     int hL = Cells[Math.Max(0, gx - 1), gz].ElevationStep;
                     int hR = Cells[Math.Min(Width2x2 - 1, gx + 1), gz].ElevationStep;
@@ -129,11 +182,11 @@ namespace TSTerrainGenerator.Core
 
     /// <summary>
     /// Procedural 2x2 surface terrain generator driven by multi-octave Perlin noise, relief shaping,
-    /// and multi-mode biome blending.
+    /// multi-mode biome blending, user paint overlays, and medieval road generation with embankment/cut grading.
     /// </summary>
     public static class TerrainGeneratorEngine
     {
-        public static TerrainGenerationResult Generate(TerrainGenSettings settings)
+        public static TerrainGenerationResult Generate(TerrainGenSettings settings, TerrainPaintOverlay overlay = null)
         {
             if (settings == null)
                 throw new ArgumentNullException(nameof(settings));
@@ -142,6 +195,10 @@ namespace TSTerrainGenerator.Core
 
             int w = settings.GridWidth2x2;
             int d = settings.GridDepth2x2;
+
+            if (overlay != null)
+                overlay.EnsureSize(w, d);
+
             var result = new TerrainGenerationResult(settings, w, d);
 
             var elevationNoise = new PerlinNoise2D(settings.Seed);
@@ -150,18 +207,20 @@ namespace TSTerrainGenerator.Core
             var biomeMoistureNoise = new PerlinNoise2D(settings.Seed ^ 0x14057B7E);
             var tileMicroNoise = new PerlinNoise2D(settings.Seed ^ 0x7F4A7C15);
 
-            int minStep = int.MaxValue;
-            int maxStep = int.MinValue;
+            var combinedHeight = new float[w, d];
+            var waterMask = new bool[w, d];
+            bool applyHeightOverlay = overlay != null && overlay.HasHeightEdits;
+            bool applyBiomeOverlay = overlay != null && overlay.HasBiomeEdits;
 
-            // Pass 1: Evaluate Perlin heightmap, relief profile, biome blending, and top 2x2 surface tile per cell
+            // Pass 1a: Evaluate base procedural Perlin heightfield, apply overlay height deltas, and preliminary water mask
             for (int gz = 0; gz < d; gz++)
             {
+                float nz = d > 1 ? gz / (float)(d - 1) : 0.5f;
                 for (int gx = 0; gx < w; gx++)
                 {
                     float nx = w > 1 ? gx / (float)(w - 1) : 0.5f;
-                    float nz = d > 1 ? gz / (float)(d - 1) : 0.5f;
 
-                    float h01 = EvaluateNormalizedElevation(
+                    float baseH01 = EvaluateNormalizedElevation(
                         settings,
                         elevationNoise,
                         ridgeDetailNoise,
@@ -170,20 +229,73 @@ namespace TSTerrainGenerator.Core
                         nx,
                         nz);
 
-                    int step = settings.MaxElevationSteps > 0
-                        ? (int)Math.Round(h01 * settings.MaxElevationSteps)
+                    result.BaseNormalizedHeightGrid[gx, gz] = baseH01;
+
+                    float h01 = applyHeightOverlay
+                        ? PerlinNoise2D.Clamp01(baseH01 + overlay.HeightDeltaNorm[gx, gz])
+                        : baseH01;
+
+                    combinedHeight[gx, gz] = h01;
+
+                    int preStep = settings.MaxElevationSteps > 0
+                        ? Math.Clamp((int)Math.Round(h01 * settings.MaxElevationSteps), 0, settings.MaxElevationSteps)
                         : 0;
-                    step = Math.Clamp(step, 0, settings.MaxElevationSteps);
+                    waterMask[gx, gz] = settings.EnableWaterLevel && preStep <= settings.WaterLevelStep;
+                }
+            }
+
+            // Pass 1b: Generate auto-roads, merge manual road paint/erase overlay, smooth road profile & grade shoulders
+            RoadNetworkResult roadNet = RoadGenerator.Generate(settings, combinedHeight, waterMask, overlay);
+            bool hasRoads = roadNet.HasAnyRoads;
+
+            int maxAllowedStep = hasRoads
+                ? Math.Min(36, Math.Max(settings.MaxElevationSteps, 0) + Math.Max(0, settings.RoadElevationOffsetSteps))
+                : settings.MaxElevationSteps;
+
+            int minStep = int.MaxValue;
+            int maxStep = int.MinValue;
+
+            // Pass 1c: Final elevation steps, biomes (with overlay overrides), and 2x2 surface / road tile selection
+            for (int gz = 0; gz < d; gz++)
+            {
+                float nz = d > 1 ? gz / (float)(d - 1) : 0.5f;
+                for (int gx = 0; gx < w; gx++)
+                {
+                    float nx = w > 1 ? gx / (float)(w - 1) : 0.5f;
+
+                    bool isRoad = hasRoads && roadNet.IsRoad[gx, gz];
+                    bool isManualRoad = hasRoads && roadNet.IsManualRoad[gx, gz];
+                    bool isRoadShoulder = hasRoads && roadNet.IsRoadShoulder[gx, gz];
+
+                    float continuousStep = hasRoads
+                        ? roadNet.FinalStepFloat[gx, gz]
+                        : combinedHeight[gx, gz] * settings.MaxElevationSteps;
+
+                    int step = maxAllowedStep > 0
+                        ? Math.Clamp((int)Math.Round(continuousStep), 0, maxAllowedStep)
+                        : 0;
 
                     bool isWater = false;
-                    if (settings.EnableWaterLevel && step <= settings.WaterLevelStep)
+                    if (!isRoad && settings.EnableWaterLevel && step <= settings.WaterLevelStep)
                     {
                         step = settings.WaterLevelStep;
                         isWater = true;
                     }
 
+                    float normHeightForGrid;
+                    if (settings.MaxElevationSteps > 0)
+                    {
+                        normHeightForGrid = PerlinNoise2D.Clamp01(continuousStep / settings.MaxElevationSteps);
+                    }
+                    else
+                    {
+                        normHeightForGrid = combinedHeight[gx, gz];
+                    }
+
+                    result.NormalizedHeightGrid[gx, gz] = normHeightForGrid;
+
                     float effectiveNormHeight = settings.MaxElevationSteps > 0
-                        ? step / (float)settings.MaxElevationSteps
+                        ? PerlinNoise2D.Clamp01(step / (float)settings.MaxElevationSteps)
                         : 0f;
 
                     BiomeId resolvedBiome = ResolveBiomeForCell(
@@ -199,10 +311,39 @@ namespace TSTerrainGenerator.Core
                         out float temp01,
                         out float moist01);
 
+                    if (applyBiomeOverlay)
+                    {
+                        sbyte ovBiome = overlay.BiomeOverride[gx, gz];
+                        if (ovBiome >= 0 && ovBiome <= (sbyte)BiomeId.Aberration)
+                        {
+                            resolvedBiome = (BiomeId)ovBiome;
+                            secondaryBlendWeight = 0f;
+                        }
+                    }
+
                     SurfaceTile2x2Def topTile;
-                    if (isWater)
+                    RoadTileDef roadTile = null;
+                    byte rotCode;
+
+                    if (isRoad)
+                    {
+                        int mask4 = ComputeRoadNeighborMask4(roadNet.IsRoad, gx, gz, w, d);
+                        roadTile = RoadCatalog.SelectRoadTile(
+                            settings.RoadMaterial,
+                            mask4,
+                            settings.Seed,
+                            gx,
+                            gz,
+                            settings.RandomizeTileRotation,
+                            out rotCode);
+                        topTile = roadTile.AsSurfaceTileDef;
+                    }
+                    else if (isWater)
                     {
                         topTile = BiomeCatalog.WaterTile2x2;
+                        rotCode = settings.RandomizeTileRotation
+                            ? PerlinNoise2D.HashRotation90Code(settings.Seed, gx, gz, 23)
+                            : (byte)0;
                     }
                     else
                     {
@@ -210,17 +351,16 @@ namespace TSTerrainGenerator.Core
                             tileMicroNoise.Sample01(gx * 0.42f, gz * 0.42f) * 0.65f +
                             PerlinNoise2D.Hash01(settings.Seed, gx, gz, 11) * 0.35f);
                         topTile = BiomeCatalog.SelectTileForBiome(resolvedBiome, effectiveNormHeight, micro01);
+                        rotCode = settings.RandomizeTileRotation
+                            ? PerlinNoise2D.HashRotation90Code(settings.Seed, gx, gz, 23)
+                            : (byte)0;
                     }
-
-                    byte rotCode = settings.RandomizeTileRotation
-                        ? PerlinNoise2D.HashRotation90Code(settings.Seed, gx, gz, 23)
-                        : (byte)0;
 
                     result.Cells[gx, gz] = new TerrainCell2x2
                     {
                         GridX = gx,
                         GridZ = gz,
-                        NormalizedHeight = effectiveNormHeight,
+                        NormalizedHeight = normHeightForGrid,
                         ElevationStep = step,
                         WorldY = step * TerrainGenerationResult.TileStepHeightUnits,
                         ResolvedBiome = resolvedBiome,
@@ -230,11 +370,19 @@ namespace TSTerrainGenerator.Core
                         TopTile = topTile,
                         RotationCode = rotCode,
                         IsWater = isWater,
-                        ColumnStackCount = 1
+                        ColumnStackCount = 1,
+                        IsRoad = isRoad,
+                        IsManualRoad = isManualRoad,
+                        IsRoadShoulder = isRoadShoulder,
+                        RoadTile = roadTile,
+                        RoadMaterial = settings.RoadMaterial
                     };
 
                     if (step < minStep) minStep = step;
                     if (step > maxStep) maxStep = step;
+
+                    if (isRoad)
+                        result.RoadCellCount++;
 
                     if (isWater)
                     {
@@ -251,10 +399,9 @@ namespace TSTerrainGenerator.Core
             result.MinElevationStep = minStep == int.MaxValue ? 0 : minStep;
             result.MaxElevationStep = maxStep == int.MinValue ? 0 : maxStep;
 
-            // Pass 2: Build 2x2 tile placement list with full 1-slab transition under-support.
-            // Because TaleSpire 2x2 floor tiles have beveled edges, any height transition of >= 1 slab
-            // leaves a visible slit unless at least 1 supporting slab is placed underneath the higher tile
-            // at the lower neighbor's elevation level (and across all 8 orthogonal + diagonal neighbors).
+            // Pass 2: Build 2x2 tile placement list with full 8-neighbor 1-slab under-support
+            // (covering raised road embankments, recessed road cut banks, shoreline banks, AND
+            // double-stacked half-thickness Cobblestone + Rock foundation so ZERO vertical gaps ever appear).
             var uniqueGuids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             int extraOverlap = Math.Max(0, settings.UnderSlabOverlapLayers - 1);
 
@@ -289,8 +436,8 @@ namespace TSTerrainGenerator.Core
                                 ref TerrainCell2x2 nb = ref result.Cells[nx, nz];
                                 int nbEffectiveStep = nb.ElevationStep;
 
-                                // If a land cell borders a water cell, extend 1 step below the water surface
-                                // so the shoreline bank is sealed underneath the water tile edge.
+                                // If a land/road cell borders a water cell, extend 1 step below the water surface
+                                // so shoreline banks and road causeway piers seal cleanly beneath the water tile edge.
                                 if (nb.IsWater && nbEffectiveStep > 0)
                                     nbEffectiveStep = nbEffectiveStep - 1;
 
@@ -300,8 +447,7 @@ namespace TSTerrainGenerator.Core
                         }
 
                         // Whenever this cell is higher than ANY neighbor by >= 1 slab (topStep > minNeighborStep),
-                        // place supporting slabs down to minNeighborStep (or minNeighborStep - extraOverlap),
-                        // so a 1-slab transition at step S always gets a supporting slab at step S-1!
+                        // place supporting slabs down to minNeighborStep (or minNeighborStep - extraOverlap).
                         if (topStep > minNeighborStep)
                         {
                             int desiredBottom = Math.Max(0, minNeighborStep - extraOverlap);
@@ -314,30 +460,104 @@ namespace TSTerrainGenerator.Core
                     float relX = gx * TerrainGenerationResult.TileFootprintUnits;
                     float relZ = gz * TerrainGenerationResult.TileFootprintUnits;
 
-                    for (int s = bottomStep; s <= topStep; s++)
+                    bool isHalfThicknessRoad = cell.IsRoad && cell.RoadTile != null && cell.RoadTile.IsHalfThickness;
+
+                    if (isHalfThicknessRoad)
                     {
+                        // Half-thickness tiles (Cobblestone, ExtY=0.125, thickness 0.25u):
+                        // 1. Place full-thickness rock foundation slabs for all under-support steps (bottomStep .. topStep - 1)
+                        var matDef = RoadCatalog.GetMaterial(cell.RoadMaterial);
+                        string foundationGuid = !string.IsNullOrEmpty(matDef.FoundationGuid)
+                            ? matDef.FoundationGuid
+                            : RoadCatalog.RockFoundationGuid;
+
+                        for (int s = bottomStep; s < topStep; s++)
+                        {
+                            result.PlacedTiles.Add(new PlacedTile2x2
+                            {
+                                TileGuid = foundationGuid,
+                                Biome = cell.ResolvedBiome,
+                                GridX = gx,
+                                GridZ = gz,
+                                ElevationStep = s,
+                                RelX = relX,
+                                RelY = s * TerrainGenerationResult.TileStepHeightUnits,
+                                RelZ = relZ,
+                                RotationCode = cell.RotationCode
+                            });
+                            stackCount++;
+                            uniqueGuids.Add(foundationGuid);
+                        }
+
+                        // 2. At topStep S, stack TWO half-thickness Cobblestone tiles:
+                        //    - Lower half at RelY = S*0.5f        -> occupies [S*0.5f, S*0.5f + 0.25f]
+                        //    - Upper half at RelY = S*0.5f + 0.25f -> occupies [S*0.5f + 0.25f, S*0.5f + 0.5f]
+                        //    Top surface is 100% flush with normal 0.5u tiles at S*0.5f + 0.5f with ZERO vertical gaps!
+                        float baseY = topStep * TerrainGenerationResult.TileStepHeightUnits;
                         result.PlacedTiles.Add(new PlacedTile2x2
                         {
-                            TileGuid = cell.TopTile.Guid,
+                            TileGuid = cell.RoadTile.Guid,
                             Biome = cell.ResolvedBiome,
                             GridX = gx,
                             GridZ = gz,
-                            ElevationStep = s,
+                            ElevationStep = topStep,
                             RelX = relX,
-                            RelY = s * TerrainGenerationResult.TileStepHeightUnits,
+                            RelY = baseY,
                             RelZ = relZ,
                             RotationCode = cell.RotationCode
                         });
-                        stackCount++;
+                        result.PlacedTiles.Add(new PlacedTile2x2
+                        {
+                            TileGuid = cell.RoadTile.Guid,
+                            Biome = cell.ResolvedBiome,
+                            GridX = gx,
+                            GridZ = gz,
+                            ElevationStep = topStep,
+                            RelX = relX,
+                            RelY = baseY + 0.25f,
+                            RelZ = relZ,
+                            RotationCode = cell.RotationCode
+                        });
+                        stackCount += 2;
+                        uniqueGuids.Add(cell.RoadTile.Guid);
+                    }
+                    else
+                    {
+                        for (int s = bottomStep; s <= topStep; s++)
+                        {
+                            result.PlacedTiles.Add(new PlacedTile2x2
+                            {
+                                TileGuid = cell.TopTile.Guid,
+                                Biome = cell.ResolvedBiome,
+                                GridX = gx,
+                                GridZ = gz,
+                                ElevationStep = s,
+                                RelX = relX,
+                                RelY = s * TerrainGenerationResult.TileStepHeightUnits,
+                                RelZ = relZ,
+                                RotationCode = cell.RotationCode
+                            });
+                            stackCount++;
+                        }
+                        uniqueGuids.Add(cell.TopTile.Guid);
                     }
 
                     cell.ColumnStackCount = stackCount;
-                    uniqueGuids.Add(cell.TopTile.Guid);
                 }
             }
 
             result.UniqueTileAssetCount = uniqueGuids.Count;
             return result;
+        }
+
+        private static int ComputeRoadNeighborMask4(bool[,] roadMask, int gx, int gz, int w, int d)
+        {
+            int mask = 0;
+            if (gz + 1 < d && roadMask[gx, gz + 1]) mask |= RoadCatalog.DirNorth;
+            if (gx + 1 < w && roadMask[gx + 1, gz]) mask |= RoadCatalog.DirEast;
+            if (gz - 1 >= 0 && roadMask[gx, gz - 1]) mask |= RoadCatalog.DirSouth;
+            if (gx - 1 >= 0 && roadMask[gx - 1, gz]) mask |= RoadCatalog.DirWest;
+            return mask;
         }
 
         private static float EvaluateNormalizedElevation(

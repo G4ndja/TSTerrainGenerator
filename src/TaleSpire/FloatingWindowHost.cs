@@ -30,6 +30,7 @@ namespace TSTerrainGenerator.TaleSpire
         private static readonly FieldInfo ContentNameField = AccessTools.Field(typeof(UIContainerContent), "_panelName");
 
         private readonly TerrainGenSettings _settings;
+        private readonly TerrainPaintOverlay _paintOverlay;
         private readonly Sprite _tabIcon;
         private readonly ManualLogSource _logger;
         private readonly Func<DockSide> _dockSideProvider;
@@ -40,23 +41,30 @@ namespace TSTerrainGenerator.TaleSpire
         private GameObject _dockTriggerRoot;
         private GameObject _windowRoot;
         private TerrainGeneratorPanelView _panelView;
+        private GameObject _expandedModalRoot;
+        private ExpandedMapModalView _expandedModalView;
 
         public bool IsMounted =>
             _windowRoot != null &&
             _panelView != null &&
+            _expandedModalRoot != null &&
+            _expandedModalView != null &&
             GUIManager.HasInstance &&
             _mountedGui == GUIManager.Instance;
 
         public bool IsOpen => IsMounted && _windowRoot.activeSelf;
+        public bool IsExpandedMapOpen => IsMounted && _expandedModalRoot.activeSelf;
 
         public FloatingWindowHost(
             TerrainGenSettings settings,
+            TerrainPaintOverlay paintOverlay,
             Sprite tabIcon,
             ManualLogSource logger,
             Func<DockSide> dockSideProvider,
             Action onSaveSettings)
         {
-            _settings = settings;
+            _settings = settings ?? new TerrainGenSettings();
+            _paintOverlay = paintOverlay ?? new TerrainPaintOverlay(_settings.GridWidth2x2, _settings.GridDepth2x2);
             _tabIcon = tabIcon;
             _logger = logger;
             _dockSideProvider = dockSideProvider;
@@ -65,10 +73,19 @@ namespace TSTerrainGenerator.TaleSpire
 
         public void Shutdown()
         {
+            TaleSpireTerrainBridge.OnChunkProgressMessage = null;
+
             if (_dockTriggerRoot != null)
             {
                 UnityEngine.Object.Destroy(_dockTriggerRoot);
                 _dockTriggerRoot = null;
+            }
+
+            if (_expandedModalRoot != null)
+            {
+                UnityEngine.Object.Destroy(_expandedModalRoot);
+                _expandedModalRoot = null;
+                _expandedModalView = null;
             }
 
             if (_windowRoot != null)
@@ -93,10 +110,21 @@ namespace TSTerrainGenerator.TaleSpire
 
                 UiTheme.EnsureFonts(_logger);
 
-                if (_windowRoot == null || _mountedGui != gui)
+                if (_windowRoot == null || _expandedModalRoot == null || _mountedGui != gui)
                 {
+                    if (_expandedModalRoot != null)
+                    {
+                        UnityEngine.Object.Destroy(_expandedModalRoot);
+                        _expandedModalRoot = null;
+                        _expandedModalView = null;
+                    }
+
                     if (_windowRoot != null)
+                    {
                         UnityEngine.Object.Destroy(_windowRoot);
+                        _windowRoot = null;
+                        _panelView = null;
+                    }
 
                     var parentRt = GetCanvasRoot(gui);
                     if (parentRt == null)
@@ -105,6 +133,45 @@ namespace TSTerrainGenerator.TaleSpire
                         return false;
                     }
 
+                    var parentRect = parentRt.rect;
+
+                    // 1. Sibling floating modal window: Expanded Map Editor (sortingOrder = 54, centered)
+                    _expandedModalRoot = new GameObject("TSTerrainGenerator_ExpandedMapModal", typeof(RectTransform));
+                    var modalRt = _expandedModalRoot.GetComponent<RectTransform>();
+                    modalRt.SetParent(parentRt, false);
+                    modalRt.anchorMin = new Vector2(0.5f, 0.5f);
+                    modalRt.anchorMax = new Vector2(0.5f, 0.5f);
+                    modalRt.pivot = new Vector2(0.5f, 0.5f);
+
+                    Vector2 defModal = ExpandedMapModalView.DefaultWindowSize;
+                    Vector2 minModal = ExpandedMapModalView.MinWindowSize;
+                    float modalW = parentRect.width > 120f
+                        ? Mathf.Clamp(defModal.x, Mathf.Min(minModal.x, parentRect.width * 0.90f), parentRect.width * 0.90f)
+                        : defModal.x;
+                    float modalH = parentRect.height > 120f
+                        ? Mathf.Clamp(defModal.y, Mathf.Min(minModal.y, parentRect.height * 0.90f), parentRect.height * 0.90f)
+                        : defModal.y;
+                    modalRt.sizeDelta = new Vector2(modalW, modalH);
+                    modalRt.anchoredPosition = Vector2.zero;
+                    modalRt.localScale = Vector3.one;
+
+                    var modalCanvas = _expandedModalRoot.AddComponent<Canvas>();
+                    modalCanvas.overrideSorting = true;
+                    modalCanvas.sortingOrder = 54;
+                    _expandedModalRoot.AddComponent<GraphicRaycaster>();
+
+                    _expandedModalView = _expandedModalRoot.AddComponent<ExpandedMapModalView>();
+                    _expandedModalView.Initialize(
+                        _settings,
+                        _paintOverlay,
+                        _logger,
+                        HideExpandedMap,
+                        HandleModalPaintOverlayMutated,
+                        HandleModalPreviewModeChanged,
+                        HandleModalGenerateOnBoardRequested);
+                    _expandedModalRoot.SetActive(false);
+
+                    // 2. Vertical side-panel window (sortingOrder = 52, parked along screen edge)
                     _windowRoot = new GameObject("TSTerrainGenerator_FloatingWindow", typeof(RectTransform));
                     var rt = _windowRoot.GetComponent<RectTransform>();
                     rt.SetParent(parentRt, false);
@@ -112,7 +179,6 @@ namespace TSTerrainGenerator.TaleSpire
                     rt.anchorMax = new Vector2(0.5f, 0.5f);
                     rt.pivot = new Vector2(0.5f, 0.5f);
 
-                    var parentRect = parentRt.rect;
                     float initW = parentRect.width > 120f ? Mathf.Min(440f, parentRect.width * 0.45f) : 440f;
                     float initH = parentRect.height > 120f ? Mathf.Min(820f, parentRect.height * 0.90f) : 820f;
                     rt.sizeDelta = new Vector2(initW, initH);
@@ -132,8 +198,22 @@ namespace TSTerrainGenerator.TaleSpire
                     winCanvas.sortingOrder = 52;
                     _windowRoot.AddComponent<GraphicRaycaster>();
 
+                    TaleSpireTerrainBridge.OnChunkProgressMessage = msg =>
+                    {
+                        _panelView?.SetStatus(msg, UiTheme.Teal);
+                        if (_expandedModalRoot != null && _expandedModalRoot.activeSelf)
+                            _expandedModalView?.SetStatus(msg, UiTheme.Teal);
+                    };
+
                     _panelView = _windowRoot.AddComponent<TerrainGeneratorPanelView>();
-                    _panelView.Initialize(_settings, _logger, Hide, _onSaveSettings);
+                    _panelView.Initialize(
+                        _settings,
+                        _paintOverlay,
+                        _logger,
+                        Hide,
+                        _onSaveSettings,
+                        OpenExpandedMap,
+                        HandlePanelTerrainUpdated);
 
                     _windowRoot.SetActive(false);
                 }
@@ -177,11 +257,17 @@ namespace TSTerrainGenerator.TaleSpire
 
                 _mountedGui = gui;
                 _mountedContainer = targetContainer;
-                _logger?.LogInfo($"Mounted vertical terrain generator side-panel + {_dockSideProvider()} dock trigger.");
+                _logger?.LogInfo($"Mounted vertical terrain generator side-panel + expanded map modal + {_dockSideProvider()} dock trigger.");
                 return true;
             }
             catch (Exception ex)
             {
+                if (_expandedModalRoot != null)
+                {
+                    UnityEngine.Object.Destroy(_expandedModalRoot);
+                    _expandedModalRoot = null;
+                    _expandedModalView = null;
+                }
                 if (_windowRoot != null)
                 {
                     UnityEngine.Object.Destroy(_windowRoot);
@@ -210,8 +296,41 @@ namespace TSTerrainGenerator.TaleSpire
             }
         }
 
+        public void OpenExpandedMap(PaintToolMode? initialTool = null)
+        {
+            if (!EnsureMounted())
+                return;
+
+            try
+            {
+                _panelView.EnsureResultUpToDate();
+                _expandedModalRoot.SetActive(true);
+                _expandedModalRoot.transform.SetAsLastSibling();
+                _expandedModalView.OnModalOpened(
+                    _panelView.CurrentResult,
+                    _panelView.PreviewTexture,
+                    _panelView.CurrentPreviewMode,
+                    initialTool);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogError($"Error opening expanded map modal: {ex}");
+            }
+        }
+
+        public void HideExpandedMap()
+        {
+            if (_expandedModalRoot != null && _expandedModalRoot.activeSelf)
+            {
+                _expandedModalRoot.SetActive(false);
+                _onSaveSettings?.Invoke();
+            }
+        }
+
         public void Hide()
         {
+            HideExpandedMap();
+
             if (_windowRoot != null && _windowRoot.activeSelf)
             {
                 _windowRoot.SetActive(false);
@@ -219,12 +338,59 @@ namespace TSTerrainGenerator.TaleSpire
             }
         }
 
+        public bool HandleEscape()
+        {
+            if (IsExpandedMapOpen)
+            {
+                HideExpandedMap();
+                return true;
+            }
+
+            if (IsOpen)
+            {
+                Hide();
+                return true;
+            }
+
+            return false;
+        }
+
         public void Toggle()
         {
-            if (IsOpen)
+            if (IsOpen || IsExpandedMapOpen)
                 Hide();
             else
                 Open();
+        }
+
+        private void HandlePanelTerrainUpdated(TerrainGenerationResult result, Texture2D sharedTex, PreviewRenderMode mode)
+        {
+            if (IsExpandedMapOpen && _expandedModalView != null && result != null)
+                _expandedModalView.RefreshFromTerrain(result, sharedTex, mode);
+        }
+
+        private void HandleModalPaintOverlayMutated()
+        {
+            _panelView?.OnPaintOverlayMutatedFromModal();
+        }
+
+        private void HandleModalPreviewModeChanged(PreviewRenderMode mode)
+        {
+            _panelView?.SetPreviewModeFromExternal(mode);
+        }
+
+        private void HandleModalGenerateOnBoardRequested()
+        {
+            if (_panelView == null)
+                return;
+
+            bool ok = _panelView.GenerateTerrainOnBoard(out string msg);
+            Color statusColor = ok ? UiTheme.Emerald : UiTheme.Amber;
+            Plugin.EnqueueMainThread(() =>
+            {
+                if (_expandedModalView != null)
+                    _expandedModalView.SetStatus(msg, statusColor);
+            });
         }
 
         private static RectTransform GetCanvasRoot(GUIManager gui)

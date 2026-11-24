@@ -1,8 +1,8 @@
 {
   "name": "TSTerrainGenerator",
-  "version_number": "0.2.0",
+  "version_number": "0.3.0",
   "website_url": "https://github.com/local/TSTerrainGenerator",
-  "description": "Standalone Perlin-noise procedural terrain generator for TaleSpire with relief presets, 9 surface biomes, multi-mode biome blending, live 2D preview, and optimized 2x2 surface tile slab placement.",
+  "description": "Standalone Perlin-noise procedural terrain generator for TaleSpire with interactive zoom/brush map editor, medieval 2x2 roads (A* auto-routing & manual painting), relief presets, 9 surface biomes, and gap-free V2 slab placement.",
   "dependencies": [
     "bbepis-BepInExPack-5.4.2100"
   ]

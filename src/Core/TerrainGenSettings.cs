@@ -87,6 +87,19 @@ namespace TSTerrainGenerator.Core
         public float GradientAngleDegrees = 45f;
         public uint MultiBiomeEnabledMask = DefaultMultiBiomeMask;
 
+        // Medieval road generation (pure built-in Medieval Fantasy 2x2 tiles)
+        public bool EnableRoads = true;
+        public AutoRoadLayout AutoRoadLayout = AutoRoadLayout.Disabled;
+        public RoadType RoadType = RoadType.CountryRoad;
+        public RoadMaterial RoadMaterial = RoadMaterial.GravelDirt;
+        public int RoadWidthCells = 2;              // 1..3 cells of 2x2 (= 2..6 TaleSpire units)
+        public int RoadElevationOffsetSteps = 0;    // -4..+4 steps (-2.0u cut .. 0 flush .. +2.0u embankment)
+        public int RoadShoulderBlendCells = 2;      // 0..5 cells smooth bank/shoulder grading
+        public float RoadSlopeAvoidance = 0.72f;    // 0..1 slope penalty weight for A* pathfinding
+        public float RoadMeanderStrength = 0.35f;   // 0..1 organic curvature noise weight
+        public bool RoadSmoothProfile = true;
+        public bool RoadAllowBridgesOverWater = false;
+
         // Placement coordinates
         public bool PlaceAtCameraCenter = true;
         public float CustomOriginX = 0f;
@@ -124,6 +137,19 @@ namespace TSTerrainGenerator.Core
 
             if (MultiBiomeEnabledMask == 0u)
                 MultiBiomeEnabledMask = DefaultMultiBiomeMask;
+
+            RoadWidthCells = Math.Clamp(RoadWidthCells, 1, 3);
+            RoadElevationOffsetSteps = Math.Clamp(RoadElevationOffsetSteps, -4, 4);
+            RoadShoulderBlendCells = Math.Clamp(RoadShoulderBlendCells, 0, 5);
+            RoadSlopeAvoidance = PerlinNoise2D.Clamp01(RoadSlopeAvoidance);
+            RoadMeanderStrength = PerlinNoise2D.Clamp01(RoadMeanderStrength);
+
+            if (!Enum.IsDefined(typeof(AutoRoadLayout), AutoRoadLayout))
+                AutoRoadLayout = AutoRoadLayout.Disabled;
+            if (!Enum.IsDefined(typeof(RoadType), RoadType))
+                RoadType = RoadType.CountryRoad;
+            if (!Enum.IsDefined(typeof(RoadMaterial), RoadMaterial))
+                RoadMaterial = RoadMaterial.GravelDirt;
         }
 
         public bool IsBiomeEnabledInMultiMode(BiomeId id)
@@ -220,6 +246,36 @@ namespace TSTerrainGenerator.Core
                     break;
             }
             ClampAndValidate();
+        }
+
+        public void ApplyRoadTypePreset(RoadType roadType)
+        {
+            var preset = RoadCatalog.GetRoadType(roadType);
+            RoadType = preset.Id;
+            RoadWidthCells = preset.DefaultWidthCells;
+            RoadShoulderBlendCells = preset.DefaultShoulderBlendCells;
+            RoadSlopeAvoidance = preset.DefaultSlopeAvoidance;
+            RoadMeanderStrength = preset.DefaultMeanderStrength;
+            RoadMaterial = preset.DefaultMaterial;
+            RoadSmoothProfile = true;
+            ClampAndValidate();
+        }
+
+        public static string GetRoadTypeNameRu(RoadType roadType) => RoadCatalog.GetRoadTypeNameRu(roadType);
+        public static string GetRoadMaterialNameRu(RoadMaterial material) => RoadCatalog.GetRoadMaterialNameRu(material);
+        public static string GetAutoRoadLayoutNameRu(AutoRoadLayout layout) => RoadCatalog.GetAutoRoadLayoutNameRu(layout);
+
+        public static string FormatRoadElevationOffsetRu(int offsetSteps)
+        {
+            int clamped = Math.Clamp(offsetSteps, -4, 4);
+            if (clamped == 0)
+                return "0 (Вровень)";
+
+            float units = Math.Abs(clamped) * 0.5f;
+            string unitsStr = units.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+            if (clamped < 0)
+                return $"{clamped} сл. (Выемка −{unitsStr} ед.)";
+            return $"+{clamped} сл. (Насыпь +{unitsStr} ед.)";
         }
 
         public static string GetReliefProfileNameRu(ReliefProfile profile)

@@ -18,7 +18,7 @@ namespace TSTerrainGenerator
     {
         public const string PluginGuid = "com.akmen.talespire.terraingenerator";
         public const string PluginName = "TSTerrainGenerator";
-        public const string PluginVersion = "0.2.0";
+        public const string PluginVersion = "0.3.0";
         public const string StorageFolderName = "TSTerrainGenerator";
 
         private static readonly ConcurrentQueue<Action> MainThreadQueue = new ConcurrentQueue<Action>();
@@ -31,6 +31,7 @@ namespace TSTerrainGenerator
 
         private string _settingsFilePath;
         private TerrainGenSettings _settings;
+        private TerrainPaintOverlay _paintOverlay;
         private Sprite _tabIcon;
         private FloatingWindowHost _windowHost;
         private float _nextMountCheckTime;
@@ -63,10 +64,12 @@ namespace TSTerrainGenerator
             Directory.CreateDirectory(storageDir);
             _settingsFilePath = Path.Combine(storageDir, "terrain_settings.json");
             _settings = LoadOrCreateSettings();
+            _paintOverlay = new TerrainPaintOverlay(_settings.GridWidth2x2, _settings.GridDepth2x2);
 
             _tabIcon = FloatingWindowHost.CreateTerrainDockIconSprite();
             _windowHost = new FloatingWindowHost(
                 _settings,
+                _paintOverlay,
                 _tabIcon,
                 Logger,
                 () => _dockSide.Value,
@@ -133,9 +136,9 @@ namespace TSTerrainGenerator
                     _windowHost.Toggle();
             }
 
-            if (Input.GetKeyDown(KeyCode.Escape) && _windowHost != null && _windowHost.IsOpen && !inputFocused)
+            if (Input.GetKeyDown(KeyCode.Escape) && _windowHost != null && !inputFocused)
             {
-                _windowHost.Hide();
+                _windowHost.HandleEscape();
             }
         }
 
