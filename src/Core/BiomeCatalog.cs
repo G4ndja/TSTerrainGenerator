@@ -142,6 +142,111 @@ namespace TSTerrainGenerator.Core
             new RgbColor(52, 128, 198),
             isWaterTile: true);
 
+        // Verified 2x2 shoreline & riparian transition tiles (exact 2.0x0.5x2.0 collider bounds, non-deprecated)
+        public static readonly SurfaceTile2x2Def ShoreSandSoft = new SurfaceTile2x2Def(
+            "4bfbdf17-8c93-48b2-adf8-f2ab39135e0b",
+            "Desert Ground 01",
+            "Прибрежный песок (2x2)",
+            BiomeId.Desert,
+            1.0f, 0.0f, 1.0f,
+            new RgbColor(214, 182, 114));
+
+        public static readonly SurfaceTile2x2Def ShoreSandDamp = new SurfaceTile2x2Def(
+            "f4fbf14e-df4d-4442-9dc6-c230e83ca495",
+            "Desert Ground Dry 01",
+            "Влажный речной песок (2x2)",
+            BiomeId.Desert,
+            1.0f, 0.0f, 1.0f,
+            new RgbColor(192, 154, 92));
+
+        public static readonly SurfaceTile2x2Def ShoreGravelPebble = new SurfaceTile2x2Def(
+            "34596a94-234d-4348-8cd1-dc6e468c190f",
+            "burrow_floor_2x2_01",
+            "Речная галька и грунт (2x2)",
+            BiomeId.RockyHighlands,
+            1.0f, 0.0f, 1.0f,
+            new RgbColor(146, 128, 102));
+
+        public static readonly SurfaceTile2x2Def ShoreDampEarth = new SurfaceTile2x2Def(
+            "d52cfe32-67b6-4717-a2cf-e59a44822f17",
+            "Tilled Earth",
+            "Прибрежная земля (2x2)",
+            BiomeId.Grassland,
+            1.0f, 0.0f, 1.0f,
+            new RgbColor(120, 94, 64));
+
+        public static readonly SurfaceTile2x2Def ShoreSparseGrass = new SurfaceTile2x2Def(
+            "3911d10d-142b-4f33-9fea-5d3a10c53781",
+            "Grass - Sparse",
+            "Прибрежная трава (2x2)",
+            BiomeId.Grassland,
+            1.0f, 0.0f, 1.0f,
+            new RgbColor(114, 160, 80));
+
+        public static readonly SurfaceTile2x2Def ShoreWetMudMoss = new SurfaceTile2x2Def(
+            "126e3c30-8188-4bd0-9288-493ea00679c3",
+            "Swamp floor 2x2",
+            "Влажный илистый берег (2x2)",
+            BiomeId.Swamp,
+            1.0f, 0.0f, 1.0f,
+            new RgbColor(78, 108, 72));
+
+        public static readonly SurfaceTile2x2Def ShorePuddleEdge = new SurfaceTile2x2Def(
+            "cc35e061-a0ff-49be-a512-abcf0148aec2",
+            "Swamp floor 2x2 puddle",
+            "Отмель с лужей (2x2)",
+            BiomeId.Swamp,
+            1.0f, 0.0f, 1.0f,
+            new RgbColor(66, 104, 84));
+
+        public static readonly SurfaceTile2x2Def ShoreMarshPuddles = new SurfaceTile2x2Def(
+            "4b6a7bf2-d68d-420f-b4f5-5d548a6c98d8",
+            "Swamp floor 2x2 puddles",
+            "Затопленная отмель (2x2)",
+            BiomeId.Swamp,
+            1.0f, 0.0f, 1.0f,
+            new RgbColor(56, 98, 94));
+
+        public static readonly SurfaceTile2x2Def ShoreRiverRock = new SurfaceTile2x2Def(
+            "b83392b1-8833-43c9-a97f-2ac3df659e66",
+            "Cave Floor - Rock 01",
+            "Береговая скала (2x2)",
+            BiomeId.RockyHighlands,
+            1.0f, 0.0f, 1.0f,
+            new RgbColor(132, 138, 148));
+
+        public static readonly SurfaceTile2x2Def ShoreDarkSlate = new SurfaceTile2x2Def(
+            "0fc0a09b-35fa-4d8f-9397-3639f4404b8a",
+            "bg_floor_2x2_01",
+            "Речной сланец (2x2)",
+            BiomeId.RockyHighlands,
+            1.0f, 0.0f, 1.0f,
+            new RgbColor(108, 114, 126));
+
+        public static readonly SurfaceTile2x2Def ShoreMossyStone = new SurfaceTile2x2Def(
+            "bdd9483a-3d7c-4f06-bfdd-145765045c0d",
+            "Dungeon Floor 02",
+            "Мшистый береговой камень (2x2)",
+            BiomeId.AncientRuins,
+            1.0f, 0.0f, 1.0f,
+            new RgbColor(120, 128, 108));
+
+        public static readonly SurfaceTile2x2Def ShoreVolcanicAsh = new SurfaceTile2x2Def(
+            "2543019f-5c19-48d4-8c09-add6703e801e",
+            "Lava floor 2x2 ashes",
+            "Пепельный берег (2x2)",
+            BiomeId.Volcanic,
+            1.0f, 0.0f, 1.0f,
+            new RgbColor(74, 70, 76));
+
+        public static readonly SurfaceTile2x2Def ShoreAberrationStone = new SurfaceTile2x2Def(
+            "83d57322-6c7f-49d6-8e5e-7ab4a63ef096",
+            "Aberration Floor 2x2 (Stone)",
+            "Искажённый берег (2x2)",
+            BiomeId.Aberration,
+            1.0f, 0.0f, 1.0f,
+            new RgbColor(114, 70, 144));
+
         private static readonly BiomeDefinition[] AllBiomeDefs =
         {
             new BiomeDefinition(
@@ -650,6 +755,164 @@ namespace TSTerrainGenerator.Core
             }
 
             return tiles[0];
+        }
+
+        /// <summary>
+        /// Selects a biome-appropriate shoreline / beach / gravel-bar / marsh transition 2x2 tile
+        /// for dry land cells bordering water, or returns null when the standard biome tile should be kept.
+        /// </summary>
+        public static SurfaceTile2x2Def TrySelectShorelineTile(
+            BiomeId biomeId,
+            WaterBodyKind waterKind,
+            float shoreDistance,
+            int stepsAboveWater,
+            int shoreBlendCells,
+            float patchNoise01,
+            float microNoise01,
+            float dither01)
+        {
+            if (waterKind == WaterBodyKind.None || shoreDistance <= 0f || shoreBlendCells <= 0)
+                return null;
+
+            float blendScale = Math.Clamp(shoreBlendCells, 1, 10);
+            float maxBand;
+            switch (waterKind)
+            {
+                case WaterBodyKind.Lake:
+                case WaterBodyKind.Natural:
+                    maxBand = 1.25f + blendScale * 0.24f * (0.65f + patchNoise01 * 0.65f);
+                    break;
+                case WaterBodyKind.River:
+                    maxBand = 1.10f + blendScale * 0.17f * (0.55f + patchNoise01 * 0.75f);
+                    break;
+                case WaterBodyKind.Stream:
+                default:
+                    maxBand = 1.05f + blendScale * 0.07f * (0.50f + patchNoise01 * 0.60f);
+                    break;
+            }
+
+            if (shoreDistance > maxBand)
+                return null;
+
+            // Steep elevated banks (> 1 step above water) only get rocky/earthy trim right on the water edge
+            if (stepsAboveWater >= 2)
+            {
+                if (shoreDistance > 1.15f || dither01 > 0.55f)
+                    return null;
+
+                switch (biomeId)
+                {
+                    case BiomeId.Volcanic: return ShoreVolcanicAsh;
+                    case BiomeId.Aberration: return ShoreAberrationStone;
+                    case BiomeId.AncientRuins: return ShoreMossyStone;
+                    case BiomeId.Desert: return ShoreSandDamp;
+                    default: return microNoise01 < 0.55f ? ShoreRiverRock : ShoreGravelPebble;
+                }
+            }
+
+            bool isImmediateEdge = shoreDistance <= 1.12f;
+            bool isFlushLittoral = stepsAboveWater <= 0;
+
+            float bandProgress = maxBand > 1.05f
+                ? PerlinNoise2D.Clamp01((shoreDistance - 1.0f) / Math.Max(0.25f, maxBand - 1.0f))
+                : 0f;
+
+            float prob;
+            if (waterKind == WaterBodyKind.Stream)
+            {
+                prob = isImmediateEdge
+                    ? (isFlushLittoral ? 0.68f : 0.42f)
+                    : (1f - bandProgress) * 0.32f * patchNoise01;
+            }
+            else if (waterKind == WaterBodyKind.River)
+            {
+                prob = isImmediateEdge
+                    ? (isFlushLittoral ? 0.88f : 0.62f)
+                    : (1f - bandProgress) * (0.32f + 0.52f * patchNoise01);
+            }
+            else
+            {
+                // Lake & Natural coast: rich beaches / marshes
+                prob = isImmediateEdge
+                    ? (isFlushLittoral ? 0.94f : 0.70f)
+                    : (1f - bandProgress) * (0.40f + 0.52f * patchNoise01);
+            }
+
+            if (stepsAboveWater == 1 && !isImmediateEdge)
+                prob *= 0.55f;
+
+            if (dither01 > prob)
+                return null;
+
+            bool outerFringe = !isImmediateEdge && bandProgress > 0.45f;
+
+            switch (biomeId)
+            {
+                case BiomeId.Grassland:
+                    if (waterKind == WaterBodyKind.Stream)
+                        return microNoise01 < 0.42f ? ShoreGravelPebble : (microNoise01 < 0.74f ? ShoreDampEarth : ShoreSparseGrass);
+                    if (outerFringe)
+                        return microNoise01 < 0.58f ? ShoreSparseGrass : (microNoise01 < 0.82f ? ShoreSandDamp : ShoreDampEarth);
+                    if (waterKind == WaterBodyKind.Lake || waterKind == WaterBodyKind.Natural)
+                    {
+                        if (patchNoise01 > 0.34f)
+                            return microNoise01 < 0.62f ? ShoreSandSoft : (microNoise01 < 0.88f ? ShoreSandDamp : ShoreGravelPebble);
+                        return microNoise01 < 0.55f ? ShoreGravelPebble : ShoreSparseGrass;
+                    }
+                    // River point-bars & banks
+                    if (patchNoise01 > 0.48f)
+                        return microNoise01 < 0.45f ? ShoreSandDamp : (microNoise01 < 0.82f ? ShoreGravelPebble : ShoreSandSoft);
+                    return microNoise01 < 0.52f ? ShoreGravelPebble : (microNoise01 < 0.80f ? ShoreDampEarth : ShoreSparseGrass);
+
+                case BiomeId.Forest:
+                    if (outerFringe)
+                        return microNoise01 < 0.52f ? ShoreSparseGrass : ShoreDampEarth;
+                    if (isFlushLittoral && waterKind == WaterBodyKind.Lake && microNoise01 < 0.28f)
+                        return ShorePuddleEdge;
+                    if (patchNoise01 > 0.58f && waterKind != WaterBodyKind.Stream)
+                        return microNoise01 < 0.65f ? ShoreGravelPebble : ShoreSandDamp;
+                    return microNoise01 < 0.46f ? ShoreWetMudMoss : (microNoise01 < 0.78f ? ShoreGravelPebble : ShoreDampEarth);
+
+                case BiomeId.Jungle:
+                    if (waterKind == WaterBodyKind.Lake || waterKind == WaterBodyKind.Natural)
+                    {
+                        if (patchNoise01 > 0.45f)
+                            return microNoise01 < 0.64f ? ShoreSandSoft : ShoreSandDamp;
+                        return isFlushLittoral && microNoise01 < 0.40f ? ShorePuddleEdge : ShoreWetMudMoss;
+                    }
+                    return microNoise01 < 0.48f ? ShoreWetMudMoss : (microNoise01 < 0.80f ? ShoreGravelPebble : ShorePuddleEdge);
+
+                case BiomeId.Swamp:
+                    if (isFlushLittoral && isImmediateEdge)
+                        return microNoise01 < 0.56f ? ShoreMarshPuddles : ShorePuddleEdge;
+                    return microNoise01 < 0.55f ? ShorePuddleEdge : ShoreWetMudMoss;
+
+                case BiomeId.Desert:
+                    // Oasis damp dark soil & lush oasis mud pocket right along water
+                    if (isImmediateEdge && isFlushLittoral)
+                        return microNoise01 < 0.36f ? ShoreWetMudMoss : (microNoise01 < 0.72f ? ShoreDampEarth : ShoreSandDamp);
+                    return microNoise01 < 0.60f ? ShoreSandDamp : ShoreSandSoft;
+
+                case BiomeId.Snow:
+                    if (isImmediateEdge)
+                        return microNoise01 < 0.52f ? ShoreRiverRock : (microNoise01 < 0.82f ? ShoreGravelPebble : ShoreDarkSlate);
+                    return ShoreGravelPebble;
+
+                case BiomeId.RockyHighlands:
+                    return microNoise01 < 0.48f ? ShoreGravelPebble : (microNoise01 < 0.80f ? ShoreRiverRock : ShoreDarkSlate);
+
+                case BiomeId.Volcanic:
+                    return microNoise01 < 0.72f ? ShoreVolcanicAsh : ShoreDarkSlate;
+
+                case BiomeId.AncientRuins:
+                    return microNoise01 < 0.48f ? ShoreMossyStone : (microNoise01 < 0.80f ? ShoreGravelPebble : ShoreWetMudMoss);
+
+                case BiomeId.Aberration:
+                    return isFlushLittoral && microNoise01 < 0.30f ? ShorePuddleEdge : ShoreAberrationStone;
+
+                default:
+                    return ShoreGravelPebble;
+            }
         }
     }
 }

@@ -70,9 +70,11 @@ namespace TSTerrainGenerator.UI
         private readonly Dictionary<RoadMaterial, StyledButton> _roadMaterialButtons = new Dictionary<RoadMaterial, StyledButton>();
         private TextMeshProUGUI _roadMaterialDescLabel;
 
-        // Contextual sub-panel: Water (Stream / River / Lake)
+        // Contextual sub-panel: Water (Stream / River / Lake + Shoreline Blend)
         private GameObject _waterTypeCard;
         private readonly Dictionary<WaterBrushType, StyledButton> _waterTypeButtons = new Dictionary<WaterBrushType, StyledButton>();
+        private LabeledSliderControl _editorShoreBlendSlider;
+        private StyledButton _editorShoreTilesToggleBtn;
 
         // Contextual sub-panel: Biomes (3x3)
         private GameObject _biomePickerCard;
@@ -153,6 +155,7 @@ namespace TSTerrainGenerator.UI
             try
             {
                 SyncRoadStyleVisuals();
+                SyncWaterSettingsVisuals();
                 SyncShowPropsToggleVisual();
                 SyncPropLimitReadout();
                 RefreshFlattenTargetLabel();
@@ -770,14 +773,53 @@ namespace TSTerrainGenerator.UI
 
             var hintLbl = UiFactory.CreateLabel(
                 card,
-                "Ручей (-1 сл.) и Река (-2 сл.): без кувшинок • Озеро: ровный уровень + кувшинки",
+                "Ручей и Река: прорезают долину с пологими берегами • Озеро: ровная котловина + кувшинки",
                 9.5f,
                 UiTheme.TextSecondary,
                 false,
                 TextAlignmentOptions.TopLeft,
                 true,
                 "WaterBrushHint");
-            UiFactory.FixHeight(hintLbl.gameObject, 32f);
+            UiFactory.FixHeight(hintLbl.gameObject, 30f);
+
+            _editorShoreBlendSlider = UiFactory.CreateLabeledSlider(
+                card,
+                "Ширина берега",
+                1f,
+                10f,
+                _settings != null ? _settings.ShoreBlendCells : 5f,
+                true,
+                v =>
+                {
+                    int c = Mathf.RoundToInt(v);
+                    return $"{c} яч. ({c * 2} ед.)";
+                },
+                v =>
+                {
+                    if (_suppressCallbacks || _settings == null) return;
+                    _settings.ShoreBlendCells = Mathf.RoundToInt(v);
+                    NotifySettingsMutated();
+                },
+                stepSize: 1f);
+            TightenSliderValueWidth(_editorShoreBlendSlider, 74f, 86f);
+
+            _editorShoreTilesToggleBtn = UiFactory.CreateButton(
+                card,
+                "[✓] Песок / галька у воды",
+                UiTheme.BtnActiveTab,
+                UiTheme.Gold,
+                9.5f,
+                () =>
+                {
+                    if (_suppressCallbacks || _settings == null) return;
+                    _settings.BlendShorelineTiles = !_settings.BlendShorelineTiles;
+                    SyncWaterSettingsVisuals();
+                    NotifySettingsMutated();
+                },
+                false,
+                TextAlignmentOptions.MidlineLeft,
+                "EditorShoreTilesBtn");
+            UiFactory.FixHeight(_editorShoreTilesToggleBtn.GameObject, 22f);
         }
 
         private void AddWaterTypeButton(Transform parent, WaterBrushType waterType, string label, float defaultRadius)
@@ -1251,9 +1293,9 @@ namespace TSTerrainGenerator.UI
                     gz >= 0 && gz < _currentResult.Depth2x2)
                 {
                     ref TerrainCell2x2 startCell = ref _currentResult.Cells[gx, gz];
-                    _lakeTargetStep = startCell.IsWater
+                    _lakeTargetStep = (startCell.IsWater && startCell.WaterKind == WaterBodyKind.Lake)
                         ? (short)Math.Max(0, startCell.ElevationStep)
-                        : (short)Math.Max(0, startCell.ElevationStep - 1);
+                        : TerrainPaintOverlay.WaterTargetStepAuto;
                 }
                 else
                 {
@@ -1586,7 +1628,7 @@ namespace TSTerrainGenerator.UI
                 _roadStyleCard.SetActive(_activeTool == PaintToolMode.RoadPaint || _activeTool == PaintToolMode.RoadErase);
 
             if (_waterTypeCard != null)
-                _waterTypeCard.SetActive(_activeTool == PaintToolMode.WaterPaint);
+                _waterTypeCard.SetActive(_activeTool == PaintToolMode.WaterPaint || _activeTool == PaintToolMode.WaterErase);
 
             if (_biomePickerCard != null)
                 _biomePickerCard.SetActive(_activeTool == PaintToolMode.BiomePaint);
@@ -1622,6 +1664,27 @@ namespace TSTerrainGenerator.UI
         {
             foreach (var kv in _waterTypeButtons)
                 HighlightToggleBtn(kv.Value, kv.Key == _activeWaterType);
+            SyncWaterSettingsVisuals();
+        }
+
+        private void SyncWaterSettingsVisuals()
+        {
+            if (_settings == null)
+                return;
+
+            if (_editorShoreBlendSlider != null)
+            {
+                _editorShoreBlendSlider.Slider.SetValueWithoutNotify(_settings.ShoreBlendCells);
+                _editorShoreBlendSlider.ValueLabel.text = $"{_settings.ShoreBlendCells} яч. ({_settings.ShoreBlendCells * 2} ед.)";
+            }
+
+            if (_editorShoreTilesToggleBtn != null)
+            {
+                _editorShoreTilesToggleBtn.Label.text = _settings.BlendShorelineTiles
+                    ? "[✓] Песок / галька у воды"
+                    : "[ ] Без прибрежных тайлов";
+                HighlightToggleBtn(_editorShoreTilesToggleBtn, _settings.BlendShorelineTiles);
+            }
         }
 
         private void SyncBiomeSwatchVisuals()
@@ -1815,7 +1878,8 @@ namespace TSTerrainGenerator.UI
             }
             else
             {
-                surfaceText = BiomeCatalog.GetBiome(cell.ResolvedBiome).ShortNameRu;
+                string biomeName = BiomeCatalog.GetBiome(cell.ResolvedBiome).ShortNameRu;
+                surfaceText = cell.IsShoreline ? $"{biomeName} (берег)" : biomeName;
             }
 
             string roadSegment = string.Empty;

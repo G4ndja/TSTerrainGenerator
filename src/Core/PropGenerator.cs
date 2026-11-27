@@ -216,8 +216,19 @@ namespace TSTerrainGenerator.Core
 
                     if (isShoreline)
                     {
-                        expGrass *= adjacentWaterKind == WaterBodyKind.Stream ? 1.25f : 1.40f;
-                        expRocks *= adjacentWaterKind == WaterBodyKind.Stream ? 1.30f : 1.15f;
+                        expGrass *= adjacentWaterKind == WaterBodyKind.Stream ? 1.28f : 1.42f;
+                        expRocks *= adjacentWaterKind == WaterBodyKind.Stream ? 1.32f : 1.18f;
+
+                        // Keep open sandy beaches & gravel riverbars visually clear of heavy tree trunks right on the water line
+                        bool woodlandOrBog = cell.ResolvedBiome == BiomeId.Forest ||
+                                             cell.ResolvedBiome == BiomeId.Jungle ||
+                                             cell.ResolvedBiome == BiomeId.Swamp;
+                        if (adjacentWaterKind != WaterBodyKind.Stream)
+                            expTrees *= woodlandOrBog ? 0.80f : 0.28f;
+                    }
+                    else if (cell.ShoreDistance > 1.0f && cell.ShoreDistance <= 2.4f)
+                    {
+                        expGrass *= 1.18f;
                     }
 
                     // Apply painted PropPaint boost

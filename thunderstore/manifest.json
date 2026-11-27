@@ -1,8 +1,8 @@
 {
   "name": "TSTerrainGenerator",
-  "version_number": "0.5.0",
+  "version_number": "0.6.0",
   "website_url": "https://github.com/G4ndja/TSTerrainGenerator",
-  "description": "Standalone Perlin-noise procedural terrain generator for TaleSpire with 10 surface biomes (separate Meadow & Forest), interactive zoom/brush editor (relief, biomes, distinct Stream/River/Lake water, medieval 2x2 roads, biome props), GPU shader-slot crash protection, and adaptive V2 slab placement.",
+  "description": "Standalone Perlin-noise procedural terrain generator for TaleSpire with 10 surface biomes, procedural valley-routing rivers & lakes, smooth shoreline beaches, interactive zoom/brush editor, medieval 2x2 roads, biome props, and V2 slab placement.",
   "dependencies": [
     "bbepis-BepInExPack-5.4.2100"
   ]

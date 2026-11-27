@@ -694,9 +694,8 @@ namespace TSTerrainGenerator.Core
                     roadCells.Add(new GridPoint(gx, gz));
                     float s = net.FinalStepFloat[gx, gz];
 
-                    // Bridges/causeways crossing global or painted water rise cleanly at least 1 slab above water surface
-                    if (waterMask[gx, gz] &&
-                        (settings.RoadAllowBridgesOverWater || net.IsManualRoad[gx, gz]))
+                    // Bridges/causeways crossing global, procedural, or painted water rise cleanly at least 1 slab above water surface
+                    if (waterMask[gx, gz])
                     {
                         float waterSurface = settings.EnableWaterLevel
                             ? Math.Max(s, settings.WaterLevelStep)
@@ -760,7 +759,7 @@ namespace TSTerrainGenerator.Core
                 int gz = roadCells[i].Z;
                 float elevated = roadStep[gx, gz] + settings.RoadElevationOffsetSteps;
 
-                if (waterMask[gx, gz] && (settings.RoadAllowBridgesOverWater || net.IsManualRoad[gx, gz]))
+                if (waterMask[gx, gz])
                 {
                     float waterSurface = settings.EnableWaterLevel
                         ? Math.Max(net.FinalStepFloat[gx, gz], settings.WaterLevelStep)

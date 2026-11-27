@@ -29,6 +29,21 @@ namespace TSTerrainGenerator.Core
         BiomeMask = 2
     }
 
+    public enum AutoWaterPreset
+    {
+        None = 0,
+        ThroughRiver = 1,
+        RiverAndTributaries = 2,
+        Lakeland = 3
+    }
+
+    public enum RiverFlowDirection
+    {
+        AutoByRelief = 0,
+        TopToBottom = 1,
+        Horizontal = 2
+    }
+
     /// <summary>
     /// Complete configuration for 2x2 Perlin-noise procedural terrain generation (up to 128x128 2x2 cells = 256x256 1x1 tiles).
     /// </summary>
@@ -72,7 +87,14 @@ namespace TSTerrainGenerator.Core
         public int UnderSlabOverlapLayers = 1;
         public int MaxColumnStackCap = 12;
 
-        // Water level in lowlands
+        // Procedural hydrology, realistic valley carving & shoreline blending
+        public AutoWaterPreset WaterPreset = AutoWaterPreset.RiverAndTributaries;
+        public RiverFlowDirection RiverDirection = RiverFlowDirection.AutoByRelief;
+        public int RiverWidthCells = 2;          // 1..4 cells of 2x2 (= 2..8 TaleSpire units)
+        public int ShoreBlendCells = 5;          // 1..10 cells of smooth valley/beach grading
+        public bool BlendShorelineTiles = true;  // auto-blend sand, gravel, wet earth/marsh shoreline 2x2 tiles
+
+        // Water level in lowlands (floodplains / Island sea level)
         public bool EnableWaterLevel = false;
         public int WaterLevelStep = 1;
 
@@ -143,6 +165,13 @@ namespace TSTerrainGenerator.Core
             MaxColumnStackCap = Math.Clamp(MaxColumnStackCap, 2, 32);
 
             WaterLevelStep = Math.Clamp(WaterLevelStep, 0, Math.Max(0, MaxElevationSteps));
+            RiverWidthCells = Math.Clamp(RiverWidthCells, 1, 4);
+            ShoreBlendCells = Math.Clamp(ShoreBlendCells, 1, 10);
+
+            if (!Enum.IsDefined(typeof(AutoWaterPreset), WaterPreset))
+                WaterPreset = AutoWaterPreset.RiverAndTributaries;
+            if (!Enum.IsDefined(typeof(RiverFlowDirection), RiverDirection))
+                RiverDirection = RiverFlowDirection.AutoByRelief;
 
             BiomeNoiseScale = PerlinNoise2D.Clamp(BiomeNoiseScale, 3f, 160f);
             BiomeMixBalance = PerlinNoise2D.Clamp01(BiomeMixBalance);
@@ -212,6 +241,7 @@ namespace TSTerrainGenerator.Core
                     MaxElevationSteps = 4;
                     ElevationCurvePower = 1.35f;
                     TerraceSteps = 0;
+                    EnableWaterLevel = false;
                     break;
 
                 case ReliefProfile.RollingHills:
@@ -223,6 +253,7 @@ namespace TSTerrainGenerator.Core
                     MaxElevationSteps = 10;
                     ElevationCurvePower = 1.15f;
                     TerraceSteps = 0;
+                    EnableWaterLevel = false;
                     break;
 
                 case ReliefProfile.MountainRidges:
@@ -234,6 +265,7 @@ namespace TSTerrainGenerator.Core
                     MaxElevationSteps = 20;
                     ElevationCurvePower = 1.30f;
                     TerraceSteps = 0;
+                    EnableWaterLevel = false;
                     break;
 
                 case ReliefProfile.TerracedPlateau:
@@ -245,6 +277,7 @@ namespace TSTerrainGenerator.Core
                     MaxElevationSteps = 14;
                     ElevationCurvePower = 0.80f;
                     TerraceSteps = 5;
+                    EnableWaterLevel = false;
                     break;
 
                 case ReliefProfile.ValleyCanyon:
@@ -256,6 +289,7 @@ namespace TSTerrainGenerator.Core
                     MaxElevationSteps = 16;
                     ElevationCurvePower = 1.10f;
                     TerraceSteps = 0;
+                    EnableWaterLevel = false;
                     break;
 
                 case ReliefProfile.Island:
@@ -348,6 +382,29 @@ namespace TSTerrainGenerator.Core
         public static string GetRoadTypeNameRu(RoadType roadType) => RoadCatalog.GetRoadTypeNameRu(roadType);
         public static string GetRoadMaterialNameRu(RoadMaterial material) => RoadCatalog.GetRoadMaterialNameRu(material);
         public static string GetAutoRoadLayoutNameRu(AutoRoadLayout layout) => RoadCatalog.GetAutoRoadLayoutNameRu(layout);
+
+        public static string GetWaterPresetNameRu(AutoWaterPreset preset)
+        {
+            switch (preset)
+            {
+                case AutoWaterPreset.None: return "Без воды";
+                case AutoWaterPreset.ThroughRiver: return "Река";
+                case AutoWaterPreset.RiverAndTributaries: return "Река и притоки";
+                case AutoWaterPreset.Lakeland: return "Озёрный край";
+                default: return preset.ToString();
+            }
+        }
+
+        public static string GetRiverDirectionNameRu(RiverFlowDirection dir)
+        {
+            switch (dir)
+            {
+                case RiverFlowDirection.AutoByRelief: return "Авто (по уклону)";
+                case RiverFlowDirection.TopToBottom: return "Сверху вниз";
+                case RiverFlowDirection.Horizontal: return "По горизонтали";
+                default: return dir.ToString();
+            }
+        }
 
         public static string FormatRoadElevationOffsetRu(int offsetSteps)
         {

@@ -22,9 +22,10 @@ namespace TSTerrainGenerator.UI
         {
             ReliefAndNoise = 0,
             BiomesAndBlending = 1,
-            Roads = 2,
-            Details = 3,
-            PlacementAndLayers = 4
+            WaterAndShores = 2,
+            Roads = 3,
+            Details = 4,
+            PlacementAndLayers = 5
         }
 
         private TerrainGenSettings _settings;
@@ -59,14 +60,16 @@ namespace TSTerrainGenerator.UI
         private TextMeshProUGUI _biomeBreakdownLabel;
         private TextMeshProUGUI _statusBannerLabel;
 
-        // Compact Tab Switcher (26px height, 5 tabs)
+        // Compact Tab Switcher (26px height, 6 tabs)
         private StyledButton _tabReliefBtn;
         private StyledButton _tabBiomesBtn;
+        private StyledButton _tabWaterBtn;
         private StyledButton _tabRoadsBtn;
         private StyledButton _tabDetailsBtn;
         private StyledButton _tabPlacementBtn;
         private GameObject _tabReliefContainer;
         private GameObject _tabBiomesContainer;
+        private GameObject _tabWaterContainer;
         private GameObject _tabRoadsContainer;
         private GameObject _tabDetailsContainer;
         private GameObject _tabPlacementContainer;
@@ -133,12 +136,20 @@ namespace TSTerrainGenerator.UI
         private Outline _detailsStatsBoxBorder;
         private TextMeshProUGUI _detailsStatsLabel;
 
-        // Tab 5: Gap-Sealing Layers, Water, Rotation & Placement Origin
+        // Tab 3: Water, Rivers, Lakes & Shoreline Blending
+        private readonly Dictionary<AutoWaterPreset, StyledButton> _waterPresetButtons = new Dictionary<AutoWaterPreset, StyledButton>();
+        private GameObject _riverDirectionGroup;
+        private readonly Dictionary<RiverFlowDirection, StyledButton> _riverDirectionButtons = new Dictionary<RiverFlowDirection, StyledButton>();
+        private LabeledSliderControl _riverWidthSlider;
+        private LabeledSliderControl _shoreBlendSlider;
+        private StyledButton _blendShoreTilesToggleBtn;
+        private StyledButton _waterToggleBtn;
+        private LabeledSliderControl _waterLevelSlider;
+
+        // Tab 6: Gap-Sealing Layers, Rotation & Placement Origin
         private StyledButton _fillGapsToggleBtn;
         private LabeledSliderControl _overlapLayersSlider;
         private LabeledSliderControl _maxStackCapSlider;
-        private StyledButton _waterToggleBtn;
-        private LabeledSliderControl _waterLevelSlider;
         private StyledButton _randomRotToggleBtn;
         private StyledButton _placeAtCameraBtn;
         private StyledButton _placeAtCustomBtn;
@@ -606,14 +617,15 @@ namespace TSTerrainGenerator.UI
         private void BuildCompactTabBar(RectTransform parent)
         {
             var tabBar = UiFactory.CreateRect("CompactTabBar", parent);
-            UiFactory.AddHorizontalLayout(tabBar.gameObject, 3f, null, TextAnchor.MiddleLeft, true, false);
+            UiFactory.AddHorizontalLayout(tabBar.gameObject, 2f, null, TextAnchor.MiddleLeft, true, false);
             UiFactory.FixHeight(tabBar.gameObject, 26f);
 
-            _tabReliefBtn = CreateCompactTabButton(tabBar, "⛰ Рельеф", SettingsTab.ReliefAndNoise, active: true, "TabReliefBtn");
-            _tabBiomesBtn = CreateCompactTabButton(tabBar, "🌿 Биомы", SettingsTab.BiomesAndBlending, active: false, "TabBiomesBtn");
-            _tabRoadsBtn = CreateCompactTabButton(tabBar, "🛣 Дороги", SettingsTab.Roads, active: false, "TabRoadsBtn");
-            _tabDetailsBtn = CreateCompactTabButton(tabBar, "🌲 Детали", SettingsTab.Details, active: false, "TabDetailsBtn");
-            _tabPlacementBtn = CreateCompactTabButton(tabBar, "📐 Слои", SettingsTab.PlacementAndLayers, active: false, "TabPlacementBtn");
+            _tabReliefBtn = CreateCompactTabButton(tabBar, "⛰Рельеф", SettingsTab.ReliefAndNoise, active: true, "TabReliefBtn");
+            _tabBiomesBtn = CreateCompactTabButton(tabBar, "🌿Биомы", SettingsTab.BiomesAndBlending, active: false, "TabBiomesBtn");
+            _tabWaterBtn = CreateCompactTabButton(tabBar, "🌊Вода", SettingsTab.WaterAndShores, active: false, "TabWaterBtn");
+            _tabRoadsBtn = CreateCompactTabButton(tabBar, "🛣Дороги", SettingsTab.Roads, active: false, "TabRoadsBtn");
+            _tabDetailsBtn = CreateCompactTabButton(tabBar, "🌲Детали", SettingsTab.Details, active: false, "TabDetailsBtn");
+            _tabPlacementBtn = CreateCompactTabButton(tabBar, "📐Слои", SettingsTab.PlacementAndLayers, active: false, "TabPlacementBtn");
         }
 
         private StyledButton CreateCompactTabButton(Transform parent, string label, SettingsTab tab, bool active, string name)
@@ -623,7 +635,7 @@ namespace TSTerrainGenerator.UI
                 label,
                 active ? UiTheme.BtnActiveTab : UiTheme.BtnDefault,
                 active ? UiTheme.Gold : UiTheme.TextSecondary,
-                10f,
+                9.5f,
                 () => SwitchTab(tab),
                 true,
                 TextAlignmentOptions.Center,
@@ -652,6 +664,10 @@ namespace TSTerrainGenerator.UI
             UiFactory.AddVerticalLayout(biomesRt.gameObject, 5f, new RectOffset(2, 2, 2, 4), TextAnchor.UpperLeft, true, false);
             _tabBiomesContainer = biomesRt.gameObject;
 
+            var waterRt = UiFactory.CreateRect("TabWaterContainer", contentRt);
+            UiFactory.AddVerticalLayout(waterRt.gameObject, 5f, new RectOffset(2, 2, 2, 4), TextAnchor.UpperLeft, true, false);
+            _tabWaterContainer = waterRt.gameObject;
+
             var roadsRt = UiFactory.CreateRect("TabRoadsContainer", contentRt);
             UiFactory.AddVerticalLayout(roadsRt.gameObject, 5f, new RectOffset(2, 2, 2, 4), TextAnchor.UpperLeft, true, false);
             _tabRoadsContainer = roadsRt.gameObject;
@@ -666,6 +682,7 @@ namespace TSTerrainGenerator.UI
 
             BuildReliefTabContent(reliefRt);
             BuildBiomesTabContent(biomesRt);
+            BuildWaterTabContent(waterRt);
             BuildRoadsTabContent(roadsRt);
             BuildDetailsTabContent(detailsRt);
             BuildPlacementAndLayersTabContent(placeRt);
@@ -1184,6 +1201,217 @@ namespace TSTerrainGenerator.UI
                     SyncControlsFromSettings();
                     OnSettingsMutated(immediate: true);
                 });
+        }
+
+        private void BuildWaterTabContent(RectTransform parent)
+        {
+            // Card 1: One-Click Procedural Hydrology Presets & Flow Direction
+            var presetCard = UiFactory.CreateCard(parent, UiTheme.CardBg, 4f, new RectOffset(8, 8, 6, 6), "WaterPresetCard");
+            var presetTitle = UiFactory.CreateLabel(presetCard, "ВОДОЁМЫ И РЕКИ (ПРЕСЕТЫ В 1 КЛИК)", 11f, UiTheme.Gold, true);
+            UiFactory.FixHeight(presetTitle.gameObject, 15f);
+
+            var presetRow1 = UiFactory.CreateRect("WaterPresetRow1", presetCard);
+            UiFactory.AddHorizontalLayout(presetRow1.gameObject, 4f, null, TextAnchor.MiddleLeft, true, false);
+            UiFactory.FixHeight(presetRow1.gameObject, 24f);
+
+            var presetRow2 = UiFactory.CreateRect("WaterPresetRow2", presetCard);
+            UiFactory.AddHorizontalLayout(presetRow2.gameObject, 4f, null, TextAnchor.MiddleLeft, true, false);
+            UiFactory.FixHeight(presetRow2.gameObject, 24f);
+
+            AutoWaterPreset[] waterPresets =
+            {
+                AutoWaterPreset.None,
+                AutoWaterPreset.ThroughRiver,
+                AutoWaterPreset.RiverAndTributaries,
+                AutoWaterPreset.Lakeland
+            };
+
+            for (int i = 0; i < waterPresets.Length; i++)
+            {
+                AutoWaterPreset wp = waterPresets[i];
+                Transform rowParent = i < 2 ? presetRow1 : presetRow2;
+                var btn = UiFactory.CreateButton(
+                    rowParent,
+                    TerrainGenSettings.GetWaterPresetNameRu(wp),
+                    UiTheme.BtnSubtle,
+                    UiTheme.TextPrimary,
+                    10.5f,
+                    () =>
+                    {
+                        _settings.WaterPreset = wp;
+                        SyncControlsFromSettings();
+                        OnSettingsMutated(immediate: true);
+                    },
+                    true,
+                    TextAlignmentOptions.Center,
+                    $"WaterPresetBtn_{wp}");
+                UiFactory.SetLayout(btn.GameObject, flexibleWidth: 1f, minHeight: 24f, preferredHeight: 24f, flexibleHeight: 0f);
+                _waterPresetButtons[wp] = btn;
+            }
+
+            var dirGroupRt = UiFactory.CreateRect("RiverDirectionGroup", presetCard);
+            _riverDirectionGroup = dirGroupRt.gameObject;
+            UiFactory.AddVerticalLayout(_riverDirectionGroup, 4f, new RectOffset(0, 0, 2, 0), TextAnchor.UpperLeft, true, false);
+
+            var dirTitle = UiFactory.CreateLabel(dirGroupRt, "НАПРАВЛЕНИЕ ТЕЧЕНИЯ И ОБХОД ХОЛМОВ", 10.5f, UiTheme.Gold, true);
+            UiFactory.FixHeight(dirTitle.gameObject, 14f);
+
+            var dirRow = UiFactory.CreateRect("RiverDirectionRow", dirGroupRt);
+            UiFactory.AddHorizontalLayout(dirRow.gameObject, 4f, null, TextAnchor.MiddleLeft, true, false);
+            UiFactory.FixHeight(dirRow.gameObject, 23f);
+
+            RiverFlowDirection[] dirs =
+            {
+                RiverFlowDirection.AutoByRelief,
+                RiverFlowDirection.TopToBottom,
+                RiverFlowDirection.Horizontal
+            };
+
+            for (int i = 0; i < dirs.Length; i++)
+            {
+                RiverFlowDirection fd = dirs[i];
+                var btn = UiFactory.CreateButton(
+                    dirRow,
+                    TerrainGenSettings.GetRiverDirectionNameRu(fd),
+                    UiTheme.BtnSubtle,
+                    UiTheme.TextPrimary,
+                    10f,
+                    () =>
+                    {
+                        _settings.RiverDirection = fd;
+                        SyncControlsFromSettings();
+                        OnSettingsMutated(immediate: true);
+                    },
+                    true,
+                    TextAlignmentOptions.Center,
+                    $"RiverDirBtn_{fd}");
+                UiFactory.SetLayout(btn.GameObject, flexibleWidth: 1f, minHeight: 23f, preferredHeight: 23f, flexibleHeight: 0f);
+                _riverDirectionButtons[fd] = btn;
+            }
+
+            var valleyHint = UiFactory.CreateLabel(
+                dirGroupRt,
+                "Реки ищут самые низкие седловины, огибают холмы стороной и прорезают плавную долину без подъёма в гору.",
+                10f,
+                UiTheme.TextSecondary,
+                false,
+                TextAlignmentOptions.TopLeft,
+                true,
+                "ValleyRoutingHint");
+            UiFactory.FixHeight(valleyHint.gameObject, 28f);
+
+            // Card 2: Channel Width, Shoreline Valley Width & Beach/Gravel Tile Blending
+            var shoreCard = UiFactory.CreateCard(parent, UiTheme.CardBg, 4f, new RectOffset(8, 8, 6, 6), "ShorelineTuningCard");
+            var shoreTitle = UiFactory.CreateLabel(shoreCard, "РУСЛО, ПОЛОГИЕ БЕРЕГА И ОТМЕЛИ", 11f, UiTheme.Gold, true);
+            UiFactory.FixHeight(shoreTitle.gameObject, 15f);
+
+            _riverWidthSlider = UiFactory.CreateLabeledSlider(
+                shoreCard,
+                "Ширина русла реки (яч. 2×2 = 2..8 ед.)",
+                1f,
+                4f,
+                _settings.RiverWidthCells,
+                true,
+                v =>
+                {
+                    int c = Mathf.RoundToInt(v);
+                    return $"{c} яч. ({c * 2} ед.)";
+                },
+                v =>
+                {
+                    if (_suppressCallbacks) return;
+                    _settings.RiverWidthCells = Mathf.RoundToInt(v);
+                    OnSettingsMutated();
+                },
+                stepSize: 1f);
+
+            _shoreBlendSlider = UiFactory.CreateLabeledSlider(
+                shoreCard,
+                "Ширина пологого берега и долины",
+                1f,
+                10f,
+                _settings.ShoreBlendCells,
+                true,
+                v =>
+                {
+                    int c = Mathf.RoundToInt(v);
+                    return $"{c} яч. ({c * 2} ед.)";
+                },
+                v =>
+                {
+                    if (_suppressCallbacks) return;
+                    _settings.ShoreBlendCells = Mathf.RoundToInt(v);
+                    OnSettingsMutated();
+                },
+                stepSize: 1f);
+
+            _blendShoreTilesToggleBtn = UiFactory.CreateButton(
+                shoreCard,
+                "[✓] Прибрежные тайлы (песок, галька, топь у воды)",
+                UiTheme.BtnActiveTab,
+                UiTheme.Gold,
+                10.5f,
+                () =>
+                {
+                    _settings.BlendShorelineTiles = !_settings.BlendShorelineTiles;
+                    SyncControlsFromSettings();
+                    OnSettingsMutated(immediate: true);
+                },
+                false,
+                TextAlignmentOptions.MidlineLeft,
+                "BlendShoreTilesToggleBtn");
+            UiFactory.FixHeight(_blendShoreTilesToggleBtn.GameObject, 24f);
+
+            var openWaterEditorBtn = UiFactory.CreateButton(
+                shoreCard,
+                "🌊 Рисовать / править ручьи, реки и озёра кистью",
+                UiTheme.BtnPrimaryTeal,
+                UiTheme.TextPrimary,
+                10.5f,
+                () => _onOpenExpandedMap?.Invoke(PaintToolMode.WaterPaint),
+                true,
+                TextAlignmentOptions.Center,
+                "OpenWaterBrushFromTabBtn");
+            UiFactory.AddBorder(openWaterEditorBtn.GameObject, UiTheme.BorderGold, 1f);
+            UiFactory.FixHeight(openWaterEditorBtn.GameObject, 26f);
+
+            // Card 3: Global Lowland / Coastal Water Level
+            var seaCard = UiFactory.CreateCard(parent, UiTheme.CardBg, 4f, new RectOffset(8, 8, 6, 6), "GlobalWaterLevelCard");
+            var seaTitle = UiFactory.CreateLabel(seaCard, "ЗАТОПЛЕНИЕ НИЗИН / МОРЕ (ДЛЯ ОСТРОВОВ И БОЛОТ)", 11f, UiTheme.Gold, true);
+            UiFactory.FixHeight(seaTitle.gameObject, 15f);
+
+            _waterToggleBtn = UiFactory.CreateButton(
+                seaCard,
+                "[ ] Заполнять глобальные низины водой (Water Level)",
+                UiTheme.BtnSubtle,
+                UiTheme.TextSecondary,
+                10.5f,
+                () =>
+                {
+                    _settings.EnableWaterLevel = !_settings.EnableWaterLevel;
+                    SyncControlsFromSettings();
+                    OnSettingsMutated(immediate: true);
+                },
+                false,
+                TextAlignmentOptions.MidlineLeft,
+                "GlobalWaterToggleBtn");
+            UiFactory.FixHeight(_waterToggleBtn.GameObject, 24f);
+
+            _waterLevelSlider = UiFactory.CreateLabeledSlider(
+                seaCard,
+                "Уровень воды низин (в слоях по 0.5 ед.)",
+                0f,
+                16f,
+                _settings.WaterLevelStep,
+                true,
+                v => $"{Mathf.RoundToInt(v)} сл. ({Mathf.RoundToInt(v) * 0.5f:0.0} ед.)",
+                v =>
+                {
+                    if (_suppressCallbacks) return;
+                    _settings.WaterLevelStep = Mathf.RoundToInt(v);
+                    OnSettingsMutated();
+                },
+                stepSize: 1f);
         }
 
         private void BuildRoadsTabContent(RectTransform parent)
@@ -1741,9 +1969,9 @@ namespace TSTerrainGenerator.UI
 
         private void BuildPlacementAndLayersTabContent(RectTransform parent)
         {
-            // Card 1: Under-Slab Gap Sealing & Water
+            // Card 1: Under-Slab Gap Sealing & Tile Rotation
             var optCard = UiFactory.CreateCard(parent, UiTheme.CardBg, 5f, new RectOffset(8, 8, 6, 6), "SurfaceOptCard");
-            var optTitle = UiFactory.CreateLabel(optCard, "ЗАКРЫТИЕ ПРОСВЕТОВ (ПОДПОРКИ 2×2) И ВОДА", 11f, UiTheme.Gold, true);
+            var optTitle = UiFactory.CreateLabel(optCard, "ЗАКРЫТИЕ ПРОСВЕТОВ (ПОДПОРКИ 2×2) И ПОВОРОТ", 11f, UiTheme.Gold, true);
             UiFactory.FixHeight(optTitle.gameObject, 15f);
 
             _fillGapsToggleBtn = UiFactory.CreateButton(
@@ -1790,38 +2018,6 @@ namespace TSTerrainGenerator.UI
                 {
                     if (_suppressCallbacks) return;
                     _settings.MaxColumnStackCap = Mathf.RoundToInt(v);
-                    OnSettingsMutated();
-                },
-                stepSize: 1f);
-
-            _waterToggleBtn = UiFactory.CreateButton(
-                optCard,
-                "[ ] Заполнять низины тайлами воды 2×2 (Water Level)",
-                UiTheme.BtnSubtle,
-                UiTheme.TextSecondary,
-                11f,
-                () =>
-                {
-                    _settings.EnableWaterLevel = !_settings.EnableWaterLevel;
-                    SyncControlsFromSettings();
-                    OnSettingsMutated(immediate: true);
-                },
-                false,
-                TextAlignmentOptions.MidlineLeft);
-            UiFactory.FixHeight(_waterToggleBtn.GameObject, 24f);
-
-            _waterLevelSlider = UiFactory.CreateLabeledSlider(
-                optCard,
-                "Уровень воды (в слоях по 0.5 ед.)",
-                0f,
-                16f,
-                _settings.WaterLevelStep,
-                true,
-                v => $"{Mathf.RoundToInt(v)} сл. ({Mathf.RoundToInt(v) * 0.5f:0.0} ед.)",
-                v =>
-                {
-                    if (_suppressCallbacks) return;
-                    _settings.WaterLevelStep = Mathf.RoundToInt(v);
                     OnSettingsMutated();
                 },
                 stepSize: 1f);
@@ -2037,6 +2233,8 @@ namespace TSTerrainGenerator.UI
                 _tabReliefContainer.SetActive(tab == SettingsTab.ReliefAndNoise);
             if (_tabBiomesContainer != null)
                 _tabBiomesContainer.SetActive(tab == SettingsTab.BiomesAndBlending);
+            if (_tabWaterContainer != null)
+                _tabWaterContainer.SetActive(tab == SettingsTab.WaterAndShores);
             if (_tabRoadsContainer != null)
                 _tabRoadsContainer.SetActive(tab == SettingsTab.Roads);
             if (_tabDetailsContainer != null)
@@ -2046,6 +2244,7 @@ namespace TSTerrainGenerator.UI
 
             HighlightTabBtn(_tabReliefBtn, tab == SettingsTab.ReliefAndNoise);
             HighlightTabBtn(_tabBiomesBtn, tab == SettingsTab.BiomesAndBlending);
+            HighlightTabBtn(_tabWaterBtn, tab == SettingsTab.WaterAndShores);
             HighlightTabBtn(_tabRoadsBtn, tab == SettingsTab.Roads);
             HighlightTabBtn(_tabDetailsBtn, tab == SettingsTab.Details);
             HighlightTabBtn(_tabPlacementBtn, tab == SettingsTab.PlacementAndLayers);
@@ -2189,13 +2388,16 @@ namespace TSTerrainGenerator.UI
                     SetSlider(_gradientAngleSlider, _settings.GradientAngleDegrees, $"{Mathf.RoundToInt(_settings.GradientAngleDegrees)}°");
                 }
 
-                // Tab 3: Medieval Roads
+                // Tab 3: Water & Shorelines
+                SyncWaterControls();
+
+                // Tab 4: Medieval Roads
                 SyncRoadControls();
 
-                // Tab 4: Biome Details / Props
+                // Tab 5: Biome Details / Props
                 SyncDetailsControls();
 
-                // Tab 5: Layers & Placement
+                // Tab 6: Layers & Placement
                 if (_fillGapsToggleBtn != null)
                 {
                     _fillGapsToggleBtn.Label.text = _settings.FillVerticalGaps
@@ -2214,19 +2416,6 @@ namespace TSTerrainGenerator.UI
                     SetSlider(_maxStackCapSlider, _settings.MaxColumnStackCap, $"{_settings.MaxColumnStackCap} сл.");
                 }
 
-                if (_waterToggleBtn != null)
-                {
-                    _waterToggleBtn.Label.text = _settings.EnableWaterLevel
-                        ? "[✓] Заполнять низины тайлами воды 2×2 (Water Level)"
-                        : "[ ] Заполнять низины тайлами воды 2×2 (Выкл)";
-                    HighlightToggleBtn(_waterToggleBtn, _settings.EnableWaterLevel);
-                }
-                if (_waterLevelSlider != null)
-                {
-                    _waterLevelSlider.Root.SetActive(_settings.EnableWaterLevel);
-                    SetSlider(_waterLevelSlider, _settings.WaterLevelStep, $"{_settings.WaterLevelStep} сл. ({_settings.WaterLevelStep * 0.5f:0.0} ед.)");
-                }
-
                 if (_randomRotToggleBtn != null)
                 {
                     _randomRotToggleBtn.Label.text = _settings.RandomizeTileRotation
@@ -2242,6 +2431,58 @@ namespace TSTerrainGenerator.UI
             finally
             {
                 _suppressCallbacks = false;
+            }
+        }
+
+        private void SyncWaterControls()
+        {
+            foreach (var kv in _waterPresetButtons)
+                HighlightToggleBtn(kv.Value, kv.Key == _settings.WaterPreset);
+
+            bool hasAutoWater = _settings.WaterPreset != AutoWaterPreset.None;
+            if (_riverDirectionGroup != null)
+                _riverDirectionGroup.SetActive(hasAutoWater);
+
+            foreach (var kv in _riverDirectionButtons)
+                HighlightToggleBtn(kv.Value, kv.Key == _settings.RiverDirection);
+
+            if (_riverWidthSlider != null)
+            {
+                _riverWidthSlider.Root.SetActive(hasAutoWater);
+                SetSlider(
+                    _riverWidthSlider,
+                    _settings.RiverWidthCells,
+                    $"{_settings.RiverWidthCells} яч. ({_settings.RiverWidthCells * 2} ед.)");
+            }
+
+            SetSlider(
+                _shoreBlendSlider,
+                _settings.ShoreBlendCells,
+                $"{_settings.ShoreBlendCells} яч. ({_settings.ShoreBlendCells * 2} ед.)");
+
+            if (_blendShoreTilesToggleBtn != null)
+            {
+                _blendShoreTilesToggleBtn.Label.text = _settings.BlendShorelineTiles
+                    ? "[✓] Прибрежные тайлы (песок, галька, топь у воды)"
+                    : "[ ] Прибрежные тайлы выключены (обычные тайлы биома)";
+                HighlightToggleBtn(_blendShoreTilesToggleBtn, _settings.BlendShorelineTiles);
+            }
+
+            if (_waterToggleBtn != null)
+            {
+                _waterToggleBtn.Label.text = _settings.EnableWaterLevel
+                    ? "[✓] Заполнять глобальные низины водой (Water Level)"
+                    : "[ ] Заполнять глобальные низины водой (Выкл)";
+                HighlightToggleBtn(_waterToggleBtn, _settings.EnableWaterLevel);
+            }
+
+            if (_waterLevelSlider != null)
+            {
+                _waterLevelSlider.Root.SetActive(_settings.EnableWaterLevel);
+                SetSlider(
+                    _waterLevelSlider,
+                    _settings.WaterLevelStep,
+                    $"{_settings.WaterLevelStep} сл. ({_settings.WaterLevelStep * 0.5f:0.0} ед.)");
             }
         }
 
