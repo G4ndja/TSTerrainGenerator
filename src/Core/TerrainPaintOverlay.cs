@@ -1047,35 +1047,31 @@ namespace TSTerrainGenerator.Core
             int dstW,
             int dstD)
         {
+            // Center-anchored 1:1 cell crop/pad so changing Width or Depth cleanly crops or extends the board
+            // without stretching or squishing painted strokes!
+            int offsetX = (dstW - srcW) / 2;
+            int offsetZ = (dstD - srcD) / 2;
+
             for (int gz = 0; gz < dstD; gz++)
             {
-                float vz = dstD > 1 ? gz * (srcD - 1f) / (dstD - 1f) : 0f;
-                int z0 = Math.Clamp((int)Math.Floor(vz), 0, srcD - 1);
-                int z1 = Math.Clamp(z0 + 1, 0, srcD - 1);
-                float tz = vz - z0;
-
-                int nearZ = Math.Clamp((int)Math.Floor((gz + 0.5f) * srcD / dstD), 0, srcD - 1);
+                int sz = gz - offsetZ;
+                if ((uint)sz >= (uint)srcD)
+                    continue;
 
                 for (int gx = 0; gx < dstW; gx++)
                 {
-                    float vx = dstW > 1 ? gx * (srcW - 1f) / (dstW - 1f) : 0f;
-                    int x0 = Math.Clamp((int)Math.Floor(vx), 0, srcW - 1);
-                    int x1 = Math.Clamp(x0 + 1, 0, srcW - 1);
-                    float tx = vx - x0;
+                    int sx = gx - offsetX;
+                    if ((uint)sx >= (uint)srcW)
+                        continue;
 
-                    int nearX = Math.Clamp((int)Math.Floor((gx + 0.5f) * srcW / dstW), 0, srcW - 1);
-
-                    // Bilinear resampling for continuous height, smooth, and prop density fields
-                    dstHeight[gx, gz] = SampleBilinear(srcHeight, x0, x1, z0, z1, tx, tz);
-                    dstSmooth[gx, gz] = SampleBilinear(srcSmooth, x0, x1, z0, z1, tx, tz);
-                    dstPropDens[gx, gz] = SampleBilinear(srcPropDens, x0, x1, z0, z1, tx, tz);
-
-                    // Nearest-neighbor resampling for discrete masks
-                    dstBiome[gx, gz] = srcBiome[nearX, nearZ];
-                    dstRoad[gx, gz] = srcRoad[nearX, nearZ];
-                    dstWater[gx, gz] = srcWater[nearX, nearZ];
-                    dstWaterStep[gx, gz] = srcWaterStep[nearX, nearZ];
-                    dstPropCat[gx, gz] = srcPropCat[nearX, nearZ];
+                    dstHeight[gx, gz] = srcHeight[sx, sz];
+                    dstSmooth[gx, gz] = srcSmooth[sx, sz];
+                    dstPropDens[gx, gz] = srcPropDens[sx, sz];
+                    dstBiome[gx, gz] = srcBiome[sx, sz];
+                    dstRoad[gx, gz] = srcRoad[sx, sz];
+                    dstWater[gx, gz] = srcWater[sx, sz];
+                    dstWaterStep[gx, gz] = srcWaterStep[sx, sz];
+                    dstPropCat[gx, gz] = srcPropCat[sx, sz];
                 }
             }
         }

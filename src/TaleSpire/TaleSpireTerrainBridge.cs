@@ -452,10 +452,12 @@ namespace TSTerrainGenerator.TaleSpire
             }
 
             float topY = Mathf.Max(8f, maxWorldHeightUnits + 8f);
-            float3 c0 = worldMapPivot;
-            float3 c1 = worldMapPivot + math.mul(compassRot, new float3(worldWidthUnits, topY, worldDepthUnits));
-            float3 minPt = math.min(c0, c1) - new float3(0.5f, 2.5f, 0.5f);
-            float3 maxPt = math.max(c0, c1) + new float3(0.5f, 12.0f, 0.5f);
+            float3 c00 = worldMapPivot;
+            float3 c10 = worldMapPivot + math.mul(compassRot, new float3(worldWidthUnits, 0f, 0f));
+            float3 c01 = worldMapPivot + math.mul(compassRot, new float3(0f, 0f, worldDepthUnits));
+            float3 c11 = worldMapPivot + math.mul(compassRot, new float3(worldWidthUnits, topY, worldDepthUnits));
+            float3 minPt = math.min(math.min(c00, c10), math.min(c01, c11)) - new float3(2.5f, 2.5f, 2.5f);
+            float3 maxPt = math.max(math.max(c00, c10), math.max(c01, c11)) + new float3(2.5f, topY + 12.0f, 2.5f);
 
             worldBounds = new Bounds();
             worldBounds.SetMinMax(new Vector3(minPt.x, minPt.y, minPt.z), new Vector3(maxPt.x, maxPt.y, maxPt.z));

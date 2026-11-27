@@ -1151,18 +1151,22 @@ namespace TSTerrainGenerator.Core
             var bayNoise = new PerlinNoise2D(settings.Seed ^ 0x52A91E47);
             var detailNoise = new PerlinNoise2D(settings.Seed ^ 0x1D8C472B);
 
-            int minDim = Math.Min(w, d);
-            float warpScale = Math.Max(10f, minDim * 0.28f);
+            int inlandSpan = (lakeSide == BorderSide.South || lakeSide == BorderSide.North) ? d : w;
+            int alongSpan = (lakeSide == BorderSide.South || lakeSide == BorderSide.North) ? w : d;
+            float warpScale = 24f; // Isotropic cell scale -> cropping/extending board never stretches bays!
+            float targetLakeDepthCells = PerlinNoise2D.Clamp(inlandSpan * 0.26f, 6f, 40f);
+            float shelfWidthCells = PerlinNoise2D.Clamp(inlandSpan * 0.22f, 8f, 34f);
             float bayCenterAlong = 0.38f + PerlinNoise2D.Hash01(settings.Seed, 17, 29, 701) * 0.24f; // 0.38..0.62
 
             // Sample border elevation to pick a low, natural basin level for the Great Lake
-            var borderSamples = new List<float>(Math.Max(w, d) * 3);
+            var borderSamples = new List<float>(alongSpan * 3);
             for (int gz = 0; gz < d; gz++)
             {
                 for (int gx = 0; gx < w; gx++)
                 {
                     ComputeEdgeCoordinates(lakeSide, gx, gz, w, d, out float inland01, out float along01);
-                    if (inland01 <= 0.24f && Math.Abs(along01 - bayCenterAlong) <= 0.42f)
+                    float inlandCells = inland01 * Math.Max(1, inlandSpan - 1);
+                    if (inlandCells <= targetLakeDepthCells * 0.9f && Math.Abs(along01 - bayCenterAlong) <= 0.42f)
                         borderSamples.Add(origStepFloat[gx, gz]);
                 }
             }
@@ -1184,20 +1188,21 @@ namespace TSTerrainGenerator.Core
                         continue;
 
                     ComputeEdgeCoordinates(lakeSide, gx, gz, w, d, out float inland01, out float along01);
+                    float inlandCells = inland01 * Math.Max(1, inlandSpan - 1);
 
-                    // Broad arcuate bay spanning 88%..100% of the map border so the Great Lake always anchors the full edge
+                    // Broad arcuate bay spanning 88%..100% of the map border in isotropic cell depth
                     float alongDist = Math.Abs(along01 - bayCenterAlong) / 0.58f;
-                    float bayArch = Math.Max(0.32f, 1f - alongDist * alongDist * 0.55f);
+                    float bayArch = Math.Max(0.45f, 1f - alongDist * alongDist * 0.45f);
 
-                    float macroWave = (bayNoise.SampleWarpedFbm01(gx, gz, warpScale, 3, 0.5f, 2.0f, 0.45f) - 0.5f) * 0.16f;
-                    float coveWave = (detailNoise.SampleFbm01(gx + 31f, gz + 17f, Math.Max(6f, warpScale * 0.42f), 2, 0.5f, 2.0f) - 0.5f) * 0.07f;
-                    float reach01 = (0.28f + macroWave + coveWave) * bayArch;
+                    float macroWave = (bayNoise.SampleWarpedFbm01(gx, gz, warpScale, 3, 0.5f, 2.0f, 0.45f) - 0.5f) * (targetLakeDepthCells * 0.52f);
+                    float coveWave = (detailNoise.SampleFbm01(gx + 31f, gz + 17f, 10f, 2, 0.5f, 2.0f) - 0.5f) * (targetLakeDepthCells * 0.22f);
+                    float reachCells = Math.Max(3.5f, (targetLakeDepthCells + macroWave + coveWave) * bayArch);
 
-                    // Gently grade coastal basin shelf down toward lakeStep so hills don't form artificial walls around the Great Lake
-                    float shelfZone01 = reach01 + 0.24f;
-                    if (inland01 < shelfZone01)
+                    // Gently grade coastal basin shelf down toward lakeStep in isotropic cell distance
+                    float shelfEndCells = reachCells + shelfWidthCells;
+                    if (inlandCells < shelfEndCells)
                     {
-                        float t = PerlinNoise2D.Clamp01((inland01 - reach01 * 0.85f) / Math.Max(0.08f, shelfZone01 - reach01 * 0.85f));
+                        float t = PerlinNoise2D.Clamp01((inlandCells - reachCells * 0.85f) / Math.Max(4f, shelfEndCells - reachCells * 0.85f));
                         float smoothT = t * t * (3f - 2f * t);
                         float lowered = lakeStep + (hydro.StepFloat[gx, gz] - lakeStep) * smoothT;
                         hydro.StepFloat[gx, gz] = Math.Min(hydro.StepFloat[gx, gz], lowered);
@@ -1209,12 +1214,12 @@ namespace TSTerrainGenerator.Core
                     float relHigh = settings.MaxElevationSteps > 0
                         ? PerlinNoise2D.Clamp01((macroStep[gx, gz] - lakeStep) / Math.Max(2f, settings.MaxElevationSteps * 0.65f))
                         : 0f;
-                    float effectiveReach = reach01 - relHigh * 0.06f;
+                    float effectiveReachCells = Math.Max(2.5f, reachCells - relHigh * (targetLakeDepthCells * 0.20f));
 
-                    if (inland01 <= effectiveReach)
+                    if (inlandCells <= effectiveReachCells)
                     {
                         rawMask[gx, gz] = true;
-                        float dEdge = inland01 + Math.Abs(along01 - bayCenterAlong) * 0.25f;
+                        float dEdge = inlandCells + Math.Abs(along01 - bayCenterAlong) * 6f;
                         if (dEdge < bestSeedDist)
                         {
                             bestSeedDist = dEdge;
@@ -1304,9 +1309,14 @@ namespace TSTerrainGenerator.Core
             var coastMacroNoise = new PerlinNoise2D(settings.Seed ^ 0x7B3E19A5);
             var coastDetailNoise = new PerlinNoise2D(settings.Seed ^ 0x2F64D813);
 
-            int minDim = Math.Min(w, d);
-            float macroScale = Math.Max(14f, minDim * 0.36f);
-            float detailScale = Math.Max(6f, minDim * 0.14f);
+            int inlandSpan = (seaSide == BorderSide.South || seaSide == BorderSide.North) ? d : w;
+            int alongSpan = (seaSide == BorderSide.South || seaSide == BorderSide.North) ? w : d;
+
+            // Isotropic world-cell scales so narrowing or lengthening a board crops/extends the coast instead of stretching it!
+            const float macroScale = 30f;
+            const float detailScale = 11f;
+            float baseSeaDepthCells = PerlinNoise2D.Clamp(inlandSpan * 0.28f, 6f, 44f);
+            float coastalBeltCells = PerlinNoise2D.Clamp(inlandSpan * 0.28f, 10f, 42f);
 
             int seaStep = settings.EnableWaterLevel
                 ? settings.WaterLevelStep
@@ -1324,30 +1334,34 @@ namespace TSTerrainGenerator.Core
                         continue;
 
                     ComputeEdgeCoordinates(seaSide, gx, gz, w, d, out float inland01, out float along01);
+                    float inlandCells = inland01 * Math.Max(1, inlandSpan - 1);
+                    float alongCells = along01 * Math.Max(1, alongSpan - 1);
 
-                    // Sweeping bays & capes spanning 100% of the map border (never pinches off at corners!)
-                    float capeWave = (coastMacroNoise.SampleWarpedFbm01(gx, gz, macroScale, 3, 0.5f, 2.0f, 0.50f) - 0.5f) * 0.18f;
-                    float coveWave = (coastDetailNoise.SampleFbm01(gx + 47f, gz + 83f, detailScale, 2, 0.5f, 2.0f) - 0.5f) * 0.06f;
-                    float harmonic = (float)Math.Sin(along01 * Math.PI * 2.0 + (settings.Seed & 7) * 0.7f) * 0.045f;
+                    // Sweeping bays & capes in isotropic cell units spanning 100% of the map border
+                    float capeWave = (coastMacroNoise.SampleWarpedFbm01(gx, gz, macroScale, 3, 0.5f, 2.0f, 0.50f) - 0.5f) * (baseSeaDepthCells * 0.55f);
+                    float coveWave = (coastDetailNoise.SampleFbm01(gx + 47f, gz + 83f, detailScale, 2, 0.5f, 2.0f) - 0.5f) * (baseSeaDepthCells * 0.20f);
+                    float harmonic = (float)Math.Sin((alongCells / 44.0) * Math.PI * 2.0 + (settings.Seed & 7) * 0.7) * (baseSeaDepthCells * 0.14f);
 
-                    float baseCoast01 = PerlinNoise2D.Clamp(0.30f + capeWave + coveWave + harmonic, 0.16f, 0.46f);
+                    float baseCoastCells = PerlinNoise2D.Clamp(
+                        baseSeaDepthCells + capeWave + coveWave + harmonic,
+                        Math.Max(4f, baseSeaDepthCells * 0.52f),
+                        Math.Min(inlandSpan * 0.48f, baseSeaDepthCells * 1.48f));
 
                     // Prominent inland mountain ridges jut seaward slightly as dramatic rocky headlands
                     float ridgeRel = settings.MaxElevationSteps > 0
                         ? PerlinNoise2D.Clamp01(macroStep[gx, gz] / Math.Max(1f, settings.MaxElevationSteps))
                         : 0f;
-                    float headlandPush = ridgeRel > 0.68f ? (ridgeRel - 0.68f) * 0.16f : 0f;
-                    float coastLine01 = Math.Max(0.12f, baseCoast01 - headlandPush);
+                    float headlandPushCells = ridgeRel > 0.68f ? (ridgeRel - 0.68f) * (baseSeaDepthCells * 0.45f) : 0f;
+                    float coastLineCells = Math.Max(3.5f, baseCoastCells - headlandPushCells);
 
                     // Continental coastal plain envelope: smoothly grades terrain over a wide coastal belt down to sea level
-                    float coastalBelt01 = coastLine01 + 0.30f;
-                    if (inland01 < coastalBelt01)
+                    float beltEndCells = coastLineCells + coastalBeltCells;
+                    if (inlandCells < beltEndCells)
                     {
-                        float u = PerlinNoise2D.Clamp01((inland01 - coastLine01) / Math.Max(0.10f, coastalBelt01 - coastLine01));
-                        // Concave coastal plain profile -> wide gentle beach/dune strip near the sea, rising inland
+                        float u = PerlinNoise2D.Clamp01((inlandCells - coastLineCells) / Math.Max(5f, beltEndCells - coastLineCells));
                         float plainCurve = u * u * (0.55f + 0.45f * u);
                         if (ridgeRel > 0.75f && u > 0.12f)
-                            plainCurve = Math.Min(1f, plainCurve * 1.35f); // preserve sea-cliff capes on high ridges
+                            plainCurve = Math.Min(1f, plainCurve * 1.35f);
 
                         float shaped = seaStep + (hydro.StepFloat[gx, gz] - seaStep) * plainCurve;
                         hydro.StepFloat[gx, gz] = Math.Min(hydro.StepFloat[gx, gz], shaped);
@@ -1355,10 +1369,10 @@ namespace TSTerrainGenerator.Core
                         macroStep[gx, gz] = Math.Min(macroStep[gx, gz], seaStep + (macroStep[gx, gz] - seaStep) * plainCurve);
                     }
 
-                    if (inland01 <= coastLine01)
+                    if (inlandCells <= coastLineCells)
                     {
                         rawSea[gx, gz] = true;
-                        if (!hasSeed && inland01 <= 0.02f)
+                        if (!hasSeed && inlandCells <= 1.5f)
                         {
                             seedX = gx;
                             seedZ = gz;

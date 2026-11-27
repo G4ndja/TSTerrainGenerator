@@ -1200,19 +1200,39 @@ namespace TSTerrainGenerator.Core
 
                 case ReliefProfile.ValleyCanyon:
                 {
+                    int wCells = Math.Max(4, settings.GridWidth2x2);
+                    int dCells = Math.Max(4, settings.GridDepth2x2);
                     float centerOffset = elevationNoise.Sample(gx / Math.Max(4f, settings.NoiseScale), gz / Math.Max(4f, settings.NoiseScale)) * 0.22f;
-                    float distFromAxis = Math.Abs((nx - 0.5f) + centerOffset) * 2.0f;
-                    float valleyEnvelope = PerlinNoise2D.SmoothStep(0.12f, 0.88f, PerlinNoise2D.Clamp01(distFromAxis));
+
+                    // Orient canyon along the longer board axis and measure width in isotropic cell units (no stretching on elongated boards!)
+                    float halfNarrow = Math.Max(6f, Math.Min(wCells - 1, dCells - 1) * 0.5f);
+                    float crossSigned = dCells >= wCells
+                        ? (gx - (wCells - 1) * 0.5f) / halfNarrow
+                        : (gz - (dCells - 1) * 0.5f) / halfNarrow;
+
+                    float distFromAxis = Math.Abs(crossSigned + centerOffset * 2.0f);
+                    float valleyEnvelope = PerlinNoise2D.SmoothStep(0.12f, 0.92f, PerlinNoise2D.Clamp01(distFromAxis));
                     h = PerlinNoise2D.Clamp01(valleyEnvelope * 0.70f + baseFbm * 0.30f);
                     break;
                 }
 
                 case ReliefProfile.Island:
                 {
-                    float dx = (nx - 0.5f) * 2.0f;
-                    float dz = (nz - 0.5f) * 2.0f;
-                    float radialDist = (float)Math.Sqrt(dx * dx + dz * dz);
-                    float falloff = 1f - PerlinNoise2D.SmoothStep(0.25f, 1.02f, radialDist);
+                    int wCells = Math.Max(4, settings.GridWidth2x2);
+                    int dCells = Math.Max(4, settings.GridDepth2x2);
+                    float rimCells = Math.Clamp(Math.Min(wCells, dCells) * 0.38f, 4f, 48f);
+
+                    // Isotropic rounded-stadium distance to board borders -> uniform beach/coast width on all 4 sides of elongated boards!
+                    float halfW = (wCells - 1) * 0.5f;
+                    float halfD = (dCells - 1) * 0.5f;
+                    float coreHalfW = Math.Max(0f, halfW - rimCells);
+                    float coreHalfD = Math.Max(0f, halfD - rimCells);
+
+                    float ex = Math.Max(0f, Math.Abs(gx - halfW) - coreHalfW);
+                    float ez = Math.Max(0f, Math.Abs(gz - halfD) - coreHalfD);
+                    float rimDist01 = (float)Math.Sqrt(ex * ex + ez * ez) / rimCells;
+
+                    float falloff = 1f - PerlinNoise2D.SmoothStep(0.18f, 1.02f, rimDist01);
                     h = PerlinNoise2D.Clamp01(baseFbm * 0.68f + 0.32f) * falloff;
                     break;
                 }
@@ -1309,8 +1329,11 @@ namespace TSTerrainGenerator.Core
                     float rad = settings.GradientAngleDegrees * ((float)Math.PI / 180f);
                     float cos = (float)Math.Cos(rad);
                     float sin = (float)Math.Sin(rad);
-                    float cx = nx - 0.5f;
-                    float cz = nz - 0.5f;
+                    float halfW = (settings.GridWidth2x2 - 1) * 0.5f;
+                    float halfD = (settings.GridDepth2x2 - 1) * 0.5f;
+                    float maxSpan = Math.Max(1f, Math.Max(settings.GridWidth2x2 - 1, settings.GridDepth2x2 - 1));
+                    float cx = (gx - halfW) / maxSpan;
+                    float cz = (gz - halfD) / maxSpan;
                     float proj = (cx * cos + cz * sin) + 0.5f;
                     float warp = (temperature01 - 0.5f) * 0.34f;
                     rawField01 = PerlinNoise2D.Clamp01(proj + warp);
@@ -1319,8 +1342,11 @@ namespace TSTerrainGenerator.Core
 
                 case BiomeBlendMode.DualRadial:
                 {
-                    float dx = (nx - 0.5f) * 2.0f;
-                    float dz = (nz - 0.5f) * 2.0f;
+                    float halfW = (settings.GridWidth2x2 - 1) * 0.5f;
+                    float halfD = (settings.GridDepth2x2 - 1) * 0.5f;
+                    float refRadius = Math.Max(1f, Math.Min(settings.GridWidth2x2 - 1, settings.GridDepth2x2 - 1) * 0.5f);
+                    float dx = (gx - halfW) / refRadius;
+                    float dz = (gz - halfD) / refRadius;
                     float dist = (float)Math.Sqrt(dx * dx + dz * dz) * 0.75f;
                     float warp = (temperature01 - 0.5f) * 0.26f;
                     rawField01 = PerlinNoise2D.Clamp01(dist + warp);

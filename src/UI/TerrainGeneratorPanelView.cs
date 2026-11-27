@@ -50,6 +50,7 @@ namespace TSTerrainGenerator.UI
 
         // Top Dashboard: Preview Texture, Expanded Map Trigger & Brush Status Badge
         private Texture2D _previewTexture;
+        private RectTransform _previewMapBox;
         private RawImage _previewRawImage;
         private StyledButton _prevModeReliefBtn;
         private StyledButton _prevModeHeightBtn;
@@ -407,8 +408,16 @@ namespace TSTerrainGenerator.UI
             previewClickBtn.navigation = previewNav;
             previewClickBtn.onClick.AddListener(() => _onOpenExpandedMap?.Invoke(null));
 
-            var rawGo = UiFactory.CreateRect("PreviewRawImage", previewFrame);
-            UiFactory.Stretch(rawGo, 2f, 2f, 2f, 2f);
+            _previewMapBox = UiFactory.CreateRect("PreviewAspectBox", previewFrame);
+            _previewMapBox.anchorMin = new Vector2(0.5f, 0.5f);
+            _previewMapBox.anchorMax = new Vector2(0.5f, 0.5f);
+            _previewMapBox.pivot = new Vector2(0.5f, 0.5f);
+            _previewMapBox.anchoredPosition = Vector2.zero;
+            _previewMapBox.sizeDelta = new Vector2(110f, 110f);
+            UiFactory.AddBorder(_previewMapBox.gameObject, UiTheme.BorderSubtle, 1f);
+
+            var rawGo = UiFactory.CreateRect("PreviewRawImage", _previewMapBox);
+            UiFactory.Stretch(rawGo, 1f, 1f, 1f, 1f);
             _previewRawImage = rawGo.gameObject.AddComponent<RawImage>();
             _previewRawImage.raycastTarget = false;
 
@@ -2918,6 +2927,26 @@ namespace TSTerrainGenerator.UI
 
             int w = _currentResult.Width2x2;
             int d = _currentResult.Depth2x2;
+
+            // Keep 1:1 square cell pixels on non-square boards (letterbox/crop inside 118x112 frame instead of stretching!)
+            if (_previewMapBox != null)
+            {
+                const float maxBoxW = 118f;
+                const float maxBoxH = 112f;
+                float aspect = w / (float)Math.Max(1, d);
+                float fitW, fitH;
+                if (maxBoxW / maxBoxH > aspect)
+                {
+                    fitH = maxBoxH;
+                    fitW = Mathf.Clamp(Mathf.Round(maxBoxH * aspect), 10f, maxBoxW);
+                }
+                else
+                {
+                    fitW = maxBoxW;
+                    fitH = Mathf.Clamp(Mathf.Round(maxBoxW / aspect), 10f, maxBoxH);
+                }
+                _previewMapBox.sizeDelta = new Vector2(fitW, fitH);
+            }
 
             if (_previewTexture == null || _previewTexture.width != w || _previewTexture.height != d)
             {
