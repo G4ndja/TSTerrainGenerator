@@ -247,6 +247,31 @@ namespace TSTerrainGenerator.Core
             1.0f, 0.0f, 1.0f,
             new RgbColor(114, 70, 144));
 
+        // Verified 2x2 engineered road cut-slope & embankment revetment tiles (dry-stone masonry & dressed stone)
+        public static readonly SurfaceTile2x2Def RoadSlopeMasonryStone = new SurfaceTile2x2Def(
+            "074f33e5-bf55-47cc-802a-11542f510e5e",
+            "Castle Ruins floor stone 2x2",
+            "Каменное укрепление откоса (2x2)",
+            BiomeId.AncientRuins,
+            1.0f, 0.0f, 1.0f,
+            new RgbColor(148, 142, 126));
+
+        public static readonly SurfaceTile2x2Def RoadSlopeAshlarStone = new SurfaceTile2x2Def(
+            "6f3d2d32-f1bb-429b-b50b-2dc8d235f2d8",
+            "Moorgoth Medieval Floor 01",
+            "Подпорная кладка откоса (2x2)",
+            BiomeId.RockyHighlands,
+            1.0f, 0.0f, 1.0f,
+            new RgbColor(138, 142, 150));
+
+        public static readonly SurfaceTile2x2Def RoadSlopeSandstone = new SurfaceTile2x2Def(
+            "ed6a96ab-857f-4ea2-ae2c-490f0da92533",
+            "Desert stone floor 02",
+            "Укрепление откоса песчаником (2x2)",
+            BiomeId.Desert,
+            1.0f, 0.0f, 1.0f,
+            new RgbColor(182, 140, 82));
+
         private static readonly BiomeDefinition[] AllBiomeDefs =
         {
             new BiomeDefinition(
@@ -913,6 +938,208 @@ namespace TSTerrainGenerator.Core
                 default:
                     return ShoreGravelPebble;
             }
+        }
+
+        /// <summary>
+        /// Selects a 2x2 underwater riverbed / lakebed floor tile based on biome and water depth (1..3 slabs).
+        /// Shallow edges (depth 1) favor brighter sand/pebbles visible through translucent water;
+        /// deeper channels (depth 2..3) transition to darker gravel, silt, and river slate.
+        /// </summary>
+        public static SurfaceTile2x2Def SelectUnderwaterBedTile(
+            BiomeId biomeId,
+            WaterBodyKind waterKind,
+            int waterDepthSteps,
+            float microNoise01)
+        {
+            int depth = Math.Clamp(waterDepthSteps, 1, 4);
+
+            switch (biomeId)
+            {
+                case BiomeId.Volcanic:
+                    return depth >= 2 && microNoise01 > 0.45f ? ShoreDarkSlate : ShoreVolcanicAsh;
+
+                case BiomeId.Aberration:
+                    return depth >= 2 && microNoise01 < 0.35f ? ShoreDarkSlate : ShoreAberrationStone;
+
+                case BiomeId.Snow:
+                    if (depth == 1)
+                        return microNoise01 < 0.58f ? ShoreGravelPebble : ShoreRiverRock;
+                    return microNoise01 < 0.55f ? ShoreRiverRock : ShoreDarkSlate;
+
+                case BiomeId.RockyHighlands:
+                    if (depth == 1)
+                        return microNoise01 < 0.62f ? ShoreGravelPebble : ShoreRiverRock;
+                    return depth >= 3
+                        ? (microNoise01 < 0.65f ? ShoreDarkSlate : ShoreRiverRock)
+                        : (microNoise01 < 0.50f ? ShoreRiverRock : ShoreDarkSlate);
+
+                case BiomeId.Swamp:
+                    if (depth == 1)
+                        return microNoise01 < 0.65f ? ShoreWetMudMoss : ShoreDampEarth;
+                    return microNoise01 < 0.72f ? ShoreWetMudMoss : ShoreDarkSlate;
+
+                case BiomeId.Forest:
+                    if (depth == 1)
+                        return microNoise01 < 0.48f ? ShoreGravelPebble : (microNoise01 < 0.82f ? ShoreDampEarth : ShoreWetMudMoss);
+                    if (depth == 2)
+                        return microNoise01 < 0.45f ? ShoreGravelPebble : (microNoise01 < 0.80f ? ShoreWetMudMoss : ShoreRiverRock);
+                    return microNoise01 < 0.55f ? ShoreWetMudMoss : ShoreDarkSlate;
+
+                case BiomeId.Jungle:
+                    if (depth == 1)
+                    {
+                        if (waterKind == WaterBodyKind.Lake || waterKind == WaterBodyKind.Natural)
+                            return microNoise01 < 0.55f ? ShoreSandDamp : ShoreWetMudMoss;
+                        return microNoise01 < 0.52f ? ShoreWetMudMoss : ShoreGravelPebble;
+                    }
+                    return microNoise01 < 0.58f ? ShoreWetMudMoss : ShoreGravelPebble;
+
+                case BiomeId.Desert:
+                    if (depth == 1)
+                        return microNoise01 < 0.62f ? ShoreSandSoft : ShoreSandDamp;
+                    return microNoise01 < 0.65f ? ShoreSandDamp : ShoreGravelPebble;
+
+                case BiomeId.AncientRuins:
+                    if (depth == 1)
+                        return microNoise01 < 0.52f ? ShoreMossyStone : ShoreGravelPebble;
+                    return microNoise01 < 0.48f ? ShoreMossyStone : ShoreRiverRock;
+
+                case BiomeId.Grassland:
+                default:
+                    if (depth == 1)
+                    {
+                        if (waterKind == WaterBodyKind.Stream)
+                            return microNoise01 < 0.62f ? ShoreGravelPebble : ShoreDampEarth;
+                        if (waterKind == WaterBodyKind.Lake || waterKind == WaterBodyKind.Natural)
+                            return microNoise01 < 0.54f ? ShoreSandSoft : (microNoise01 < 0.84f ? ShoreSandDamp : ShoreGravelPebble);
+                        return microNoise01 < 0.46f ? ShoreSandDamp : (microNoise01 < 0.84f ? ShoreGravelPebble : ShoreSandSoft);
+                    }
+                    if (depth == 2)
+                    {
+                        return microNoise01 < 0.52f ? ShoreGravelPebble : (microNoise01 < 0.80f ? ShoreSandDamp : ShoreRiverRock);
+                    }
+                    return microNoise01 < 0.48f ? ShoreGravelPebble : (microNoise01 < 0.78f ? ShoreRiverRock : ShoreDarkSlate);
+            }
+        }
+
+        /// <summary>
+        /// Selects engineered stone revetment, exposed rock, or crushed gravel/scree 2x2 tiles on excavated road
+        /// hill cuts (выемки) and raised valley embankments (насыпи), visually depicting human earthwork.
+        /// Returns null on gentle flush verges so natural biome grass/soil remains untouched there.
+        /// </summary>
+        public static SurfaceTile2x2Def TrySelectRoadEarthworkTile(
+            BiomeId biomeId,
+            float roadDistance,
+            float cutDepth,
+            float fillHeight,
+            float nearbyRoadCut,
+            float nearbyRoadFill,
+            int maxOrthoStepDelta,
+            float microNoise01,
+            float dither01)
+        {
+            if (roadDistance <= 0f || roadDistance > 9.5f)
+                return null;
+
+            float effCut = Math.Max(cutDepth, roadDistance <= 2.4f ? nearbyRoadCut * 0.72f : 0f);
+            float effFill = Math.Max(fillHeight, roadDistance <= 2.4f ? nearbyRoadFill * 0.72f : 0f);
+
+            // 1. Excavated Hill Cut Slope (откос выемки: каменное укрепление / скальный срез / щебень)
+            if (effCut >= 0.75f || (cutDepth >= 0.45f && maxOrthoStepDelta >= 2 && roadDistance <= 3.2f))
+            {
+                bool deepRetainingToe = roadDistance <= 2.15f && (effCut >= 1.85f || (effCut >= 1.25f && maxOrthoStepDelta >= 2));
+                bool exposedRockCut = effCut >= 1.55f || (effCut >= 1.05f && maxOrthoStepDelta >= 2);
+
+                float prob = deepRetainingToe
+                    ? 0.96f
+                    : exposedRockCut
+                        ? PerlinNoise2D.Clamp01(0.76f + (effCut - 1.0f) * 0.14f - roadDistance * 0.04f)
+                        : PerlinNoise2D.Clamp01(0.38f + (effCut - 0.70f) * 0.42f - Math.Max(0f, roadDistance - 1.5f) * 0.08f);
+
+                if (dither01 > prob)
+                    return null;
+
+                switch (biomeId)
+                {
+                    case BiomeId.Desert:
+                        if (deepRetainingToe)
+                            return microNoise01 < 0.58f ? RoadSlopeSandstone : RoadSlopeMasonryStone;
+                        return microNoise01 < 0.65f ? RoadSlopeSandstone : ShoreSandDamp;
+
+                    case BiomeId.Volcanic:
+                        return deepRetainingToe || microNoise01 < 0.68f ? ShoreDarkSlate : ShoreVolcanicAsh;
+
+                    case BiomeId.Aberration:
+                        return deepRetainingToe && microNoise01 < 0.45f ? ShoreDarkSlate : ShoreAberrationStone;
+
+                    case BiomeId.AncientRuins:
+                        if (deepRetainingToe)
+                            return microNoise01 < 0.60f ? RoadSlopeMasonryStone : RoadSlopeAshlarStone;
+                        return microNoise01 < 0.55f ? ShoreMossyStone : ShoreGravelPebble;
+
+                    case BiomeId.Snow:
+                        if (deepRetainingToe)
+                            return microNoise01 < 0.52f ? RoadSlopeAshlarStone : ShoreRiverRock;
+                        if (exposedRockCut)
+                            return microNoise01 < 0.62f ? ShoreRiverRock : ShoreDarkSlate;
+                        return ShoreGravelPebble;
+
+                    default:
+                        if (deepRetainingToe)
+                        {
+                            if (microNoise01 < 0.44f) return RoadSlopeMasonryStone;
+                            if (microNoise01 < 0.72f) return RoadSlopeAshlarStone;
+                            return ShoreRiverRock;
+                        }
+                        if (exposedRockCut)
+                        {
+                            if (microNoise01 < 0.48f) return ShoreRiverRock;
+                            if (microNoise01 < 0.78f) return ShoreGravelPebble;
+                            return ShoreDarkSlate;
+                        }
+                        return microNoise01 < 0.68f ? ShoreGravelPebble : ShoreDampEarth;
+                }
+            }
+
+            // 2. Raised Valley Embankment Slope (откос насыпи: каменная отмостка / укатанный гравий и грунт)
+            if (effFill >= 0.80f)
+            {
+                bool highCausewayCrest = roadDistance <= 2.25f && (effFill >= 1.85f || (effFill >= 1.30f && maxOrthoStepDelta >= 2));
+                float prob = highCausewayCrest
+                    ? 0.90f
+                    : PerlinNoise2D.Clamp01(0.36f + (effFill - 0.80f) * 0.40f - Math.Max(0f, roadDistance - 1.5f) * 0.09f);
+
+                if (dither01 > prob)
+                    return null;
+
+                switch (biomeId)
+                {
+                    case BiomeId.Desert:
+                        return highCausewayCrest && microNoise01 < 0.55f ? RoadSlopeSandstone : ShoreSandDamp;
+
+                    case BiomeId.Volcanic:
+                        return highCausewayCrest ? ShoreDarkSlate : ShoreVolcanicAsh;
+
+                    case BiomeId.Aberration:
+                        return ShoreAberrationStone;
+
+                    case BiomeId.Snow:
+                        return highCausewayCrest
+                            ? (microNoise01 < 0.55f ? RoadSlopeMasonryStone : ShoreRiverRock)
+                            : ShoreGravelPebble;
+
+                    default:
+                        if (highCausewayCrest)
+                        {
+                            if (microNoise01 < 0.46f) return RoadSlopeMasonryStone;
+                            if (microNoise01 < 0.76f) return ShoreGravelPebble;
+                            return ShoreRiverRock;
+                        }
+                        return microNoise01 < 0.65f ? ShoreGravelPebble : ShoreDampEarth;
+                }
+            }
+
+            return null;
         }
     }
 }

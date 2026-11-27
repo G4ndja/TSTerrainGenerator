@@ -1872,9 +1872,12 @@ namespace TSTerrainGenerator.UI
             string surfaceText;
             if (cell.IsWater)
             {
-                surfaceText = cell.WaterKind != WaterBodyKind.None
+                string kindName = cell.WaterKind != WaterBodyKind.None
                     ? TerrainPaintOverlay.GetWaterBodyKindNameRu(cell.WaterKind)
                     : (cell.IsManualWater ? "Вода (ручн.)" : "Вода");
+                surfaceText = cell.WaterDepthSteps > 0
+                    ? $"{kindName} (дно −{cell.WaterDepthSteps} сл.)"
+                    : kindName;
             }
             else
             {

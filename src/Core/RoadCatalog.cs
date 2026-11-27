@@ -222,6 +222,9 @@ namespace TSTerrainGenerator.Core
         public const int DirWest  = 8; // gx - 1
 
         public const string RockFoundationGuid = "b83392b1-8833-43c9-a97f-2ac3df659e66";
+        public const string MasonryFoundationGuid = "074f33e5-bf55-47cc-802a-11542f510e5e";
+        public const string SandstoneFoundationGuid = "ed6a96ab-857f-4ea2-ae2c-490f0da92533";
+        public const string BasaltFoundationGuid = "0fc0a09b-35fa-4d8f-9397-3639f4404b8a";
 
         public static readonly RoadTileDef RockFoundationTile = new RoadTileDef(
             RockFoundationGuid,
@@ -230,6 +233,15 @@ namespace TSTerrainGenerator.Core
             RoadTilePieceKind.Foundation,
             1.0f,
             new RgbColor(118, 122, 130),
+            isHalfThickness: false);
+
+        public static readonly RoadTileDef MasonryFoundationTile = new RoadTileDef(
+            MasonryFoundationGuid,
+            "Castle Ruins floor stone 2x2",
+            "Опорная каменная кладка (2x2)",
+            RoadTilePieceKind.Foundation,
+            1.0f,
+            new RgbColor(142, 136, 122),
             isHalfThickness: false);
 
         private static readonly RoadTypeDef[] AllRoadTypeDefs =
@@ -556,7 +568,43 @@ namespace TSTerrainGenerator.Core
                 if (mat.FoundationTile != null && seen.Add(mat.FoundationTile.Guid))
                     uniqueList.Add(mat.FoundationTile);
             }
+            if (seen.Add(MasonryFoundationTile.Guid))
+                uniqueList.Add(MasonryFoundationTile);
             UniqueTileDefs = uniqueList.ToArray();
+        }
+
+        /// <summary>
+        /// Selects a stone masonry or rock retaining foundation GUID for vertical under-slabs beneath raised road
+        /// embankments, bridges, side-hill ledges, and deep excavated road cuts.
+        /// </summary>
+        public static string SelectRetainingFoundationGuid(
+            RoadMaterial material,
+            BiomeId biome,
+            bool isRoadBed,
+            float fillHeight,
+            float cutDepth)
+        {
+            if (biome == BiomeId.Volcanic)
+                return BasaltFoundationGuid;
+            if (biome == BiomeId.Desert && material == RoadMaterial.SandstoneTrack)
+                return SandstoneFoundationGuid;
+
+            if (isRoadBed)
+            {
+                if (material == RoadMaterial.MedievalFlagstone ||
+                    material == RoadMaterial.AncientPaved ||
+                    material == RoadMaterial.Cobblestone ||
+                    fillHeight >= 1.15f)
+                {
+                    return MasonryFoundationGuid;
+                }
+                return RockFoundationGuid;
+            }
+
+            // Lateral cut/embankment terrace walls
+            if (fillHeight >= 1.4f || cutDepth >= 2.2f)
+                return MasonryFoundationGuid;
+            return RockFoundationGuid;
         }
 
         public static IReadOnlyList<RoadMaterialDef> AllMaterials => AllMaterialDefs;

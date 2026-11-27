@@ -15,6 +15,8 @@ namespace TSTerrainGenerator.Core
         public float[,] ShoreDistance { get; }
         public int[,] NearestWaterStep { get; }
         public WaterBodyKind[,] NearestWaterKind { get; }
+        public int[,] WaterDepthSteps { get; }
+        public float[,] InwardWaterDistance { get; }
         public int MaxWaterStep { get; set; }
 
         public HydrologyResult(int w, int d)
@@ -29,6 +31,8 @@ namespace TSTerrainGenerator.Core
             ShoreDistance = new float[w, d];
             NearestWaterStep = new int[w, d];
             NearestWaterKind = new WaterBodyKind[w, d];
+            WaterDepthSteps = new int[w, d];
+            InwardWaterDistance = new float[w, d];
 
             for (int gz = 0; gz < d; gz++)
             {
@@ -268,7 +272,10 @@ namespace TSTerrainGenerator.Core
             // 4. Unified multi-ring concave valley & flush beach grading across ALL water bodies
             GradeShorelineValleysAndComputeDistanceField(settings, hydro, w, d);
 
-            // 5. Sync combinedHeight so downstream RoadGenerator A* & Biome resolution see the carved valleys & banks
+            // 5. Smooth underwater bathymetry (1-slab shallow littoral shelf -> 2..3-slab deeper channels/basins)
+            ComputeUnderwaterBathymetry(settings, hydro, w, d);
+
+            // 6. Sync combinedHeight so downstream RoadGenerator A* & Biome resolution see the carved valleys & banks
             if (settings.MaxElevationSteps > 0)
             {
                 float invMax = 1f / settings.MaxElevationSteps;
@@ -1620,6 +1627,7 @@ namespace TSTerrainGenerator.Core
                 float myDist = hydro.ShoreDistance[gx, gz];
                 float sum = 0f;
                 float wt = 0f;
+                float maxOrthoWater = float.MinValue;
                 WaterBodyKind domKind = hydro.NearestWaterKind[gx, gz];
 
                 for (int dir = 0; dir < 8; dir++)
@@ -1628,6 +1636,9 @@ namespace TSTerrainGenerator.Core
                     int nz = gz + Dir8Dz[dir];
                     if ((uint)nx >= (uint)w || (uint)nz >= (uint)d) continue;
                     float nd = hydro.ShoreDistance[nx, nz];
+                    if (dir < 4 && nd <= 0.01f && refWaterStep[nx, nz] > maxOrthoWater)
+                        maxOrthoWater = refWaterStep[nx, nz];
+
                     if (nd < myDist - 0.15f)
                     {
                         float kw = dir < 4 ? 1.0f : 0.7f;
@@ -1638,7 +1649,13 @@ namespace TSTerrainGenerator.Core
                     }
                 }
 
-                if (wt > 1e-5f)
+                if (maxOrthoWater > float.MinValue)
+                {
+                    // Align orthogonal shore flush with adjacent water (and hold the upper pool at 1-step rapids so water never spills over)
+                    refWaterStep[gx, gz] = maxOrthoWater;
+                    hydro.NearestWaterKind[gx, gz] = domKind;
+                }
+                else if (wt > 1e-5f)
                 {
                     refWaterStep[gx, gz] = sum / wt;
                     hydro.NearestWaterKind[gx, gz] = domKind;
@@ -1691,20 +1708,25 @@ namespace TSTerrainGenerator.Core
                 if (dist > effRadius || orig <= wStep)
                     continue;
 
-                // 2. Immediate littoral/beach shelf (0..+1 step above water — flush walk-in beach on 75-85% of shore!)
+                // 2. Immediate littoral/beach shelf:
+                // Orthogonal shore cells (dist <= 1.08) stay strictly flush (wStep + 0) when ShoreBlendCells >= 2
+                // so the step down to the shallow riverbed (wStep - 1) is ALWAYS 1 single slab (0.5u), NEVER a 2-slab cliff!
                 float beachOffset;
                 if (shoreCells <= 1)
                 {
-                    beachOffset = 0.35f + bNoise * 0.65f;
+                    beachOffset = 0.25f + bNoise * 0.55f;
+                }
+                else if (dist <= 1.08f)
+                {
+                    beachOffset = bNoise * 0.38f; // < 0.5 -> rounds strictly to wStep + 0
                 }
                 else if (kind == WaterBodyKind.Stream)
                 {
-                    beachOffset = 0.10f + bNoise * 0.58f;
+                    beachOffset = 0.12f + bNoise * 0.52f;
                 }
                 else
                 {
-                    // Rivers, Lakes & Natural Coasts: mostly +0 (100% flush sand/gravel/marsh shore), occasional +1 bank
-                    beachOffset = bNoise * 0.54f;
+                    beachOffset = bNoise * 0.48f;
                 }
 
                 if (dist <= 1.15f)
@@ -1766,6 +1788,167 @@ namespace TSTerrainGenerator.Core
                 float dist = hydro.ShoreDistance[gx, gz];
                 if (dist > 1.15f && dist <= shoreCells + 2.2f)
                     hydro.StepFloat[gx, gz] = smoothed[gx, gz];
+            }
+        }
+
+        private static void ComputeUnderwaterBathymetry(
+            TerrainGenSettings settings,
+            HydrologyResult hydro,
+            int w,
+            int d)
+        {
+            const float MaxInwardSearch = 12.0f;
+            var heap = new MinHeap(Math.Min(4096, w * d));
+            bool hasWater = false;
+            bool hasDry = false;
+
+            for (int gz = 0; gz < d; gz++)
+            {
+                for (int gx = 0; gx < w; gx++)
+                {
+                    if (hydro.IsWater[gx, gz])
+                    {
+                        hasWater = true;
+                        hydro.InwardWaterDistance[gx, gz] = MaxInwardSearch;
+                    }
+                    else
+                    {
+                        hasDry = true;
+                        hydro.InwardWaterDistance[gx, gz] = 0f;
+                        heap.Push(gz * w + gx, 0f);
+                    }
+                }
+            }
+
+            if (!hasWater)
+                return;
+
+            if (hasDry)
+            {
+                while (heap.Count > 0)
+                {
+                    int cur = heap.Pop(out float curDist);
+                    int cx = cur % w;
+                    int cz = cur / w;
+                    if (curDist > hydro.InwardWaterDistance[cx, cz] + 1e-4f)
+                        continue;
+                    if (curDist >= MaxInwardSearch)
+                        continue;
+
+                    for (int dir = 0; dir < 8; dir++)
+                    {
+                        int nx = cx + Dir8Dx[dir];
+                        int nz = cz + Dir8Dz[dir];
+                        if ((uint)nx >= (uint)w || (uint)nz >= (uint)d)
+                            continue;
+                        if (!hydro.IsWater[nx, nz])
+                            continue;
+
+                        float nextDist = curDist + Dir8StepLen[dir];
+                        if (nextDist + 1e-4f < hydro.InwardWaterDistance[nx, nz] && nextDist <= MaxInwardSearch)
+                        {
+                            hydro.InwardWaterDistance[nx, nz] = nextDist;
+                            heap.Push(nz * w + nx, nextDist);
+                        }
+                    }
+                }
+            }
+
+            var bedNoise = new PerlinNoise2D(settings.Seed ^ 0x2B97C41D);
+            var bedStep = new int[w, d];
+
+            for (int gz = 0; gz < d; gz++)
+            {
+                for (int gx = 0; gx < w; gx++)
+                {
+                    if (!hydro.IsWater[gx, gz])
+                        continue;
+
+                    int wStep = (int)Math.Round(hydro.StepFloat[gx, gz]);
+                    float inDist = hydro.InwardWaterDistance[gx, gz];
+                    WaterBodyKind kind = hydro.WaterKind[gx, gz];
+                    float bn = bedNoise.SampleFbm01(gx, gz, 7.5f, 2, 0.5f, 2.0f);
+
+                    int depth;
+                    if (kind == WaterBodyKind.Stream)
+                    {
+                        depth = 1;
+                    }
+                    else if (kind == WaterBodyKind.River)
+                    {
+                        // Orthogonal shore-touching water cells (inDist <= 1.15) are strictly 1 slab deep;
+                        // inner channel cells step smoothly to 2 slabs deep.
+                        if (inDist <= 1.15f)
+                            depth = 1;
+                        else if (inDist >= 1.85f)
+                            depth = 2;
+                        else
+                            depth = bn > 0.34f ? 2 : 1;
+                    }
+                    else
+                    {
+                        // Lakes & Coastal Seas: 1-slab littoral shelf -> 2-slab mid shelf -> 3-slab deep basin
+                        if (inDist <= 1.20f)
+                            depth = 1;
+                        else if (inDist <= 2.60f + bn * 0.70f)
+                            depth = 2;
+                        else
+                            depth = 3;
+                    }
+
+                    bedStep[gx, gz] = wStep - depth;
+                }
+            }
+
+            // Enforce smooth <= 1-slab underwater slope transitions relative to dry shores and neighboring bed cells
+            for (int pass = 0; pass < 3; pass++)
+            {
+                for (int gz = 0; gz < d; gz++)
+                {
+                    for (int gx = 0; gx < w; gx++)
+                    {
+                        if (!hydro.IsWater[gx, gz])
+                            continue;
+
+                        int wStep = (int)Math.Round(hydro.StepFloat[gx, gz]);
+                        int maxAllowedBed = wStep - 1;
+
+                        for (int dir = 0; dir < 4; dir++)
+                        {
+                            int nx = gx + OrthoDx[dir];
+                            int nz = gz + OrthoDz[dir];
+                            if ((uint)nx >= (uint)w || (uint)nz >= (uint)d)
+                                continue;
+
+                            if (!hydro.IsWater[nx, nz])
+                            {
+                                int dryStep = (int)Math.Round(hydro.StepFloat[nx, nz]);
+                                // Ensure bed never drops by > 1 slab below an orthogonally adjacent dry bank
+                                int minFromBank = Math.Min(maxAllowedBed, dryStep - 1);
+                                if (bedStep[gx, gz] < minFromBank)
+                                    bedStep[gx, gz] = minFromBank;
+                            }
+                            else
+                            {
+                                int minFromNeighborBed = Math.Min(maxAllowedBed, bedStep[nx, nz] - 1);
+                                if (bedStep[gx, gz] < minFromNeighborBed)
+                                    bedStep[gx, gz] = minFromNeighborBed;
+                            }
+                        }
+                    }
+                }
+            }
+
+            for (int gz = 0; gz < d; gz++)
+            {
+                for (int gx = 0; gx < w; gx++)
+                {
+                    if (!hydro.IsWater[gx, gz])
+                        continue;
+
+                    int wStep = (int)Math.Round(hydro.StepFloat[gx, gz]);
+                    hydro.WaterDepthSteps[gx, gz] = Math.Clamp(wStep - bedStep[gx, gz], 1, 4);
+                }
             }
         }
 

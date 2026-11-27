@@ -68,6 +68,7 @@ namespace TSTerrainGenerator.Core
             var floraNoise = new PerlinNoise2D(settings.Seed ^ 0x6D4B21F3);
             var rockNoise = new PerlinNoise2D(settings.Seed ^ 0x19E84A7D);
             var debrisNoise = new PerlinNoise2D(settings.Seed ^ 0x52C7139B);
+            var underwaterNoise = new PerlinNoise2D(settings.Seed ^ 0x47E2B8D1);
 
             var uniquePropGuids = new HashSet<Guid>();
             Span<float> placedX = stackalloc float[8];
@@ -89,9 +90,32 @@ namespace TSTerrainGenerator.Core
                     if (propMask == TerrainPaintOverlay.PropMaskErase)
                         continue;
 
-                    // 2. Road avoidance -> strictly 0 props on road cells when enabled
-                    if (settings.PropsAvoidRoads && cell.IsRoad)
-                        continue;
+                    // 2. Road & Slope obstacle clearing:
+                    //    - Strictly 0 props on road carriageway (IsRoad)
+                    //    - Automatically clear ALL natural obstacles (trees, bushes, rocks, flora, debris) from lateral
+                    //      cut/embankment slopes (IsRoadShoulder), placing only sparse human retaining supports on steep cuts/fills!
+                    if (settings.PropsAvoidRoads)
+                    {
+                        if (cell.IsRoad)
+                            continue;
+
+                        if (cell.IsRoadShoulder && propMask < TerrainPaintOverlay.PropMaskAllBiome)
+                        {
+                            if (!cell.IsWater)
+                            {
+                                TryPlaceRoadEarthworkProp(
+                                    result,
+                                    ref cell,
+                                    gx,
+                                    gz,
+                                    w,
+                                    d,
+                                    settings.Seed,
+                                    uniquePropGuids);
+                            }
+                            continue;
+                        }
+                    }
 
                     // 3. Neighbor inspection: max orthogonal slope, adjacent water kind, and near-land detection
                     int maxOrthoDelta = 0;
@@ -125,74 +149,77 @@ namespace TSTerrainGenerator.Core
                     int cellLargeCount = 0;
                     byte dominantPreviewCat = 0;
 
-                    // 4. Water cells: STRICT separation by WaterBodyKind
+                    // 4. Water cells:
+                    //    a) Calm surface lily pads ONLY on flat Lakes & Swamp/Jungle Natural water (0 on Rivers/Streams), max 1.
+                    //    b) Lightweight underwater bed scatter (pebbles, weeds, shells, sunken logs) on the riverbed/lakebed,
+                    //       strictly <= 1 total prop per water cell and completely independent of user detail density sliders!
                     if (cell.IsWater)
                     {
-                        // STRICT FLORA RULE: Flowing water (River & Stream) gets ZERO lily pads / flowers!
-                        if (cell.WaterKind == WaterBodyKind.River || cell.WaterKind == WaterBodyKind.Stream)
-                            continue;
+                        bool canHaveSurfaceLilies =
+                            maxOrthoDelta == 0 &&
+                            (cell.WaterKind == WaterBodyKind.Lake ||
+                             (cell.WaterKind == WaterBodyKind.Natural &&
+                              (cell.ResolvedBiome == BiomeId.Swamp || (cell.ResolvedBiome == BiomeId.Jungle && isNearLand))));
 
-                        // Skip waterfalls / vertical water transitions
-                        if (maxOrthoDelta >= 1)
-                            continue;
-
-                        // Natural global water: ONLY allow lilies in Swamp (or calm Jungle shoreline)
-                        if (cell.WaterKind == WaterBodyKind.Natural)
+                        if (canHaveSurfaceLilies)
                         {
-                            bool allowNaturalLilies = cell.ResolvedBiome == BiomeId.Swamp ||
-                                                      (cell.ResolvedBiome == BiomeId.Jungle && isNearLand);
-                            if (!allowNaturalLilies)
-                                continue;
-                        }
-
-                        // Lake (WaterBodyKind.Lake) and eligible Swamp/Jungle Natural water: calm lily pads & flowers
-                        var waterPool = PropCatalog.GetWaterProps(PropCategory.Grass);
-                        if (waterPool.Count == 0)
-                            continue;
-
-                        float expectedWater;
-                        int waterCap = Math.Min(maxPerCell, 2);
-                        if (propMask >= TerrainPaintOverlay.PropMaskAllBiome)
-                        {
-                            expectedWater = 0.65f + paintDensity * 1.45f;
-                            waterCap = maxPerCell;
-                        }
-                        else
-                        {
-                            float calmFactor;
-                            if (cell.WaterKind == WaterBodyKind.Lake)
-                                calmFactor = isNearLand ? 0.34f : 0.14f;
-                            else
-                                calmFactor = cell.ResolvedBiome == BiomeId.Swamp ? 0.28f : 0.16f;
-
-                            float patch = floraNoise.SampleFbm01(gx, gz, 8f, 2, 0.5f, 2.0f);
-                            float cluster = PerlinNoise2D.SmoothStep(0.36f, 0.84f, patch) * 1.6f;
-                            expectedWater = settings.GrassPerCell * globalDensity * calmFactor * cluster;
-                        }
-
-                        int desired = StochasticCount(expectedWater, settings.Seed, gx, gz, 211);
-                        desired = Math.Min(desired, waterCap);
-
-                        for (int k = 0; k < desired && cellPlacedCount < maxPerCell; k++)
-                        {
-                            var chosen = PickWeightedProp(waterPool, allowLarge: true, allowWideRocks: true, settings.Seed, gx, gz, 220 + k * 17);
-                            if (chosen == null || !chosen.AllowOnWater)
-                                continue;
-
-                            if (TryPlacePropInCell(
-                                chosen, gx, gz, surfaceTopY, settings.Seed, 300 + k * 31,
-                                placedX, placedZ, placedRadius, ref cellPlacedCount,
-                                out PropPlacement placement))
+                            var waterPool = PropCatalog.GetWaterProps(PropCategory.Grass);
+                            if (waterPool.Count > 0)
                             {
-                                result.Props.Add(placement);
-                                uniquePropGuids.Add(placement.AssetId);
-                                result.GrassPropCount++;
-                                dominantPreviewCat = UpdateDominantPreviewCategory(dominantPreviewCat, placement.Category);
+                                float expectedWater;
+                                if (propMask >= TerrainPaintOverlay.PropMaskAllBiome)
+                                {
+                                    expectedWater = 0.55f + paintDensity * 0.45f;
+                                }
+                                else
+                                {
+                                    float calmFactor = cell.WaterKind == WaterBodyKind.Lake
+                                        ? (isNearLand ? 0.30f : 0.12f)
+                                        : (cell.ResolvedBiome == BiomeId.Swamp ? 0.26f : 0.15f);
+                                    float patch = floraNoise.SampleFbm01(gx, gz, 8f, 2, 0.5f, 2.0f);
+                                    float cluster = PerlinNoise2D.SmoothStep(0.36f, 0.84f, patch) * 1.5f;
+                                    expectedWater = Math.Min(0.85f, settings.GrassPerCell * globalDensity * calmFactor * cluster);
+                                }
+
+                                if (PerlinNoise2D.Hash01(settings.Seed, gx, gz, 211) < expectedWater)
+                                {
+                                    var chosenLily = PickWeightedProp(waterPool, allowLarge: true, allowWideRocks: true, settings.Seed, gx, gz, 220);
+                                    if (chosenLily != null && chosenLily.AllowOnWater &&
+                                        TryPlacePropInCell(
+                                            chosenLily, gx, gz, surfaceTopY, settings.Seed, 300,
+                                            placedX, placedZ, placedRadius, ref cellPlacedCount,
+                                            out PropPlacement lilyPlacement))
+                                    {
+                                        result.Props.Add(lilyPlacement);
+                                        uniquePropGuids.Add(lilyPlacement.AssetId);
+                                        result.GrassPropCount++;
+                                        dominantPreviewCat = UpdateDominantPreviewCategory(dominantPreviewCat, lilyPlacement.Category);
+                                        result.CellPropCount[gx, gz] = 1;
+                                        result.CellPropPreviewCategory[gx, gz] = dominantPreviewCat;
+                                    }
+                                }
                             }
                         }
 
-                        result.CellPropCount[gx, gz] = (byte)cellPlacedCount;
-                        result.CellPropPreviewCategory[gx, gz] = dominantPreviewCat;
+                        // Underwater bed scatter: strictly <= 1 object per water cell, independent of user density sliders
+                        if (cellPlacedCount == 0 && cell.WaterDepthSteps >= 1)
+                        {
+                            TryPlaceUnderwaterBedProp(
+                                result,
+                                ref cell,
+                                gx,
+                                gz,
+                                w,
+                                d,
+                                settings.Seed,
+                                underwaterNoise,
+                                placedX,
+                                placedZ,
+                                placedRadius,
+                                ref cellPlacedCount,
+                                uniquePropGuids);
+                        }
+
                         continue;
                     }
 
@@ -345,6 +372,245 @@ namespace TSTerrainGenerator.Core
 
             result.TotalPropCount = result.Props.Count;
             result.UniquePropAssetCount = uniquePropGuids.Count;
+        }
+
+        private static void TryPlaceUnderwaterBedProp(
+            TerrainGenerationResult result,
+            ref TerrainCell2x2 cell,
+            int gx,
+            int gz,
+            int w,
+            int d,
+            int seed,
+            PerlinNoise2D underwaterNoise,
+            Span<float> placedX,
+            Span<float> placedZ,
+            Span<float> placedRadius,
+            ref int placedCount,
+            HashSet<Guid> uniquePropGuids)
+        {
+            var bedPool = PropCatalog.GetUnderwaterBedProps(cell.ResolvedBiome, cell.WaterKind);
+            if (bedPool == null || bedPool.Count == 0)
+                return;
+
+            // Fixed lightweight probability (completely decoupled from user detail sliders; <= 1 prop per cell)
+            float baseChance;
+            switch (cell.WaterKind)
+            {
+                case WaterBodyKind.Stream:
+                    baseChance = 0.36f;
+                    break;
+                case WaterBodyKind.River:
+                    baseChance = cell.WaterDepthSteps <= 1 ? 0.42f : 0.36f;
+                    break;
+                case WaterBodyKind.Lake:
+                    baseChance = cell.WaterDepthSteps <= 2 ? 0.36f : 0.24f;
+                    break;
+                case WaterBodyKind.Natural:
+                default:
+                    // Keep outer open ocean very sparse on large Island maps for maximum GPU/Slab economy
+                    baseChance = cell.WaterInwardDistance <= 4.5f ? 0.34f : 0.09f;
+                    break;
+            }
+
+            float clusterPatch = underwaterNoise.SampleFbm01(gx, gz, 6.5f, 2, 0.5f, 2.0f);
+            float chance = PerlinNoise2D.Clamp01(baseChance * (0.48f + clusterPatch * 1.05f));
+            if (PerlinNoise2D.Hash01(seed, gx, gz, 733) >= chance)
+                return;
+
+            // Check if the underwater bed cell is flat relative to orthogonal neighbors (for wide reef rocks)
+            bool flatBed = true;
+            for (int dir = 0; dir < 4; dir++)
+            {
+                int nx = gx + OrthoDx[dir];
+                int nz = gz + OrthoDz[dir];
+                if ((uint)nx >= (uint)w || (uint)nz >= (uint)d)
+                    continue;
+                ref TerrainCell2x2 nb = ref result.Cells[nx, nz];
+                int nbFloor = nb.IsWater ? nb.WaterBedStep : nb.ElevationStep;
+                if (nbFloor != cell.WaterBedStep)
+                {
+                    flatBed = false;
+                    break;
+                }
+            }
+
+            // Strictly filter to props that stay 100% submerged beneath the water surface
+            float waterColumnUnits = Math.Max(1, cell.ElevationStep - cell.WaterBedStep) * TerrainGenerationResult.TileStepHeightUnits;
+            float maxSubmergedHeight = waterColumnUnits - 0.05f;
+
+            float totalWeight = 0f;
+            for (int i = 0; i < bedPool.Count; i++)
+            {
+                var p = bedPool[i];
+                if ((p.Height + p.EmbedY) > maxSubmergedHeight)
+                    continue;
+                if (!flatBed && (p.IsLarge || p.FootprintRadius >= 0.70f))
+                    continue;
+                totalWeight += Math.Max(0.01f, p.Weight);
+            }
+
+            if (totalWeight <= 1e-5f)
+                return;
+
+            float pick = PerlinNoise2D.Hash01(seed, gx, gz, 761) * totalWeight;
+            float accum = 0f;
+            PropDef chosen = null;
+
+            for (int i = 0; i < bedPool.Count; i++)
+            {
+                var p = bedPool[i];
+                if ((p.Height + p.EmbedY) > maxSubmergedHeight)
+                    continue;
+                if (!flatBed && (p.IsLarge || p.FootprintRadius >= 0.70f))
+                    continue;
+
+                chosen = p;
+                accum += Math.Max(0.01f, p.Weight);
+                if (pick <= accum)
+                    break;
+            }
+
+            if (chosen == null)
+                return;
+
+            float bedTopY = (cell.WaterBedStep + 1) * TerrainGenerationResult.TileStepHeightUnits;
+            if (TryPlacePropInCell(
+                chosen, gx, gz, bedTopY, seed, 811,
+                placedX, placedZ, placedRadius, ref placedCount,
+                out PropPlacement bedPlacement))
+            {
+                result.Props.Add(bedPlacement);
+                uniquePropGuids.Add(bedPlacement.AssetId);
+                switch (bedPlacement.Category)
+                {
+                    case PropCategory.Trees: result.TreePropCount++; break;
+                    case PropCategory.Grass: result.GrassPropCount++; break;
+                    case PropCategory.Rocks: result.RockPropCount++; break;
+                    case PropCategory.Debris: result.DebrisPropCount++; break;
+                }
+            }
+        }
+
+        private static void TryPlaceRoadEarthworkProp(
+            TerrainGenerationResult result,
+            ref TerrainCell2x2 cell,
+            int gx,
+            int gz,
+            int w,
+            int d,
+            int seed,
+            HashSet<Guid> uniquePropGuids)
+        {
+            // Place subtle human-built retaining supports ONLY right at the toe of steep hill cuts
+            // or guard bollards along the upper shoulder of high valley embankments (strictly <= 1 prop/cell).
+            if (cell.RoadDistance > 1.55f)
+                return;
+
+            float effCut = Math.Max(cell.RoadCutDepth, cell.NearbyRoadCut * 0.85f);
+            float effFill = Math.Max(cell.RoadFillHeight, cell.NearbyRoadFill * 0.85f);
+
+            bool isSteepCutToe = effCut >= 1.75f;
+            bool isHighEmbankmentEdge = !isSteepCutToe && effFill >= 1.90f && cell.RoadDistance <= 1.42f;
+            if (!isSteepCutToe && !isHighEmbankmentEdge)
+                return;
+
+            float chance = isSteepCutToe
+                ? (effCut >= 2.8f ? 0.36f : 0.26f)
+                : (effFill >= 2.8f ? 0.24f : 0.16f);
+
+            if (PerlinNoise2D.Hash01(seed, gx, gz, 907) >= chance)
+                return;
+
+            IReadOnlyList<PropDef> pool = isSteepCutToe
+                ? PropCatalog.GetRoadCutRetainingProps(cell.ResolvedBiome, deepCut: effCut >= 2.6f)
+                : PropCatalog.GetRoadEmbankmentGuardProps(cell.ResolvedBiome);
+
+            PropDef chosen = PickWeightedProp(pool, allowLarge: false, allowWideRocks: false, seed, gx, gz, 929);
+            if (chosen == null)
+                return;
+
+            // Detect direction toward adjacent road cell so retaining beams/fences align parallel to the road edge!
+            float dirToRoadX = 0f;
+            float dirToRoadZ = 0f;
+            for (int dz = -1; dz <= 1; dz++)
+            {
+                int nz = gz + dz;
+                if ((uint)nz >= (uint)d) continue;
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    if (dx == 0 && dz == 0) continue;
+                    int nx = gx + dx;
+                    if ((uint)nx >= (uint)w) continue;
+                    if (result.Cells[nx, nz].IsRoad)
+                    {
+                        float wgt = (dx == 0 || dz == 0) ? 1.5f : 0.7f;
+                        dirToRoadX += dx * wgt;
+                        dirToRoadZ += dz * wgt;
+                    }
+                }
+            }
+
+            float norm = (float)Math.Sqrt(dirToRoadX * dirToRoadX + dirToRoadZ * dirToRoadZ);
+            if (norm > 1e-4f)
+            {
+                dirToRoadX /= norm;
+                dirToRoadZ /= norm;
+            }
+
+            float cellOriginX = gx * TerrainGenerationResult.TileFootprintUnits;
+            float cellOriginZ = gz * TerrainGenerationResult.TileFootprintUnits;
+            float nudge = isSteepCutToe ? -0.18f : 0.22f; // cut support sits snugly against cut face; embankment bollard sits near road crest
+            float jitterX = (PerlinNoise2D.Hash01(seed, gx, gz, 941) * 2f - 1f) * 0.22f;
+            float jitterZ = (PerlinNoise2D.Hash01(seed, gx, gz, 947) * 2f - 1f) * 0.22f;
+
+            float candX = PerlinNoise2D.Clamp(cellOriginX + 1.0f + dirToRoadX * nudge + jitterX, cellOriginX + 0.36f, cellOriginX + 1.64f);
+            float candZ = PerlinNoise2D.Clamp(cellOriginZ + 1.0f + dirToRoadZ * nudge + jitterZ, cellOriginZ + 0.36f, cellOriginZ + 1.64f);
+
+            float surfaceTopY = (cell.ElevationStep + 1) * TerrainGenerationResult.TileStepHeightUnits;
+            float relX = (float)Math.Round(candX * 100f) / 100f;
+            float relZ = (float)Math.Round(candZ * 100f) / 100f;
+            float relY = (float)Math.Round(Math.Max(0f, surfaceTopY + chosen.EmbedY) * 100f) / 100f;
+
+            // Align tangent to road edge (24 discrete 15-degree steps around 360 degrees)
+            byte rot;
+            if (norm > 1e-4f)
+            {
+                // Road tangent vector (-dirToRoadZ, dirToRoadX)
+                float tangAngleDeg = (float)(Math.Atan2(-dirToRoadZ, dirToRoadX) * (180.0 / Math.PI));
+                if (tangAngleDeg < 0f)
+                    tangAngleDeg += 360f;
+                // support beam 1x1 is oriented along Z rather than X -> rotate 90 degrees (+6 steps)
+                int baseCode = (int)Math.Round(tangAngleDeg / 15f) % 24;
+                if (string.Equals(chosen.AssetName, "support beam 1x1", StringComparison.Ordinal))
+                    baseCode = (baseCode + 6) % 24;
+                if (PerlinNoise2D.Hash01(seed, gx, gz, 953) < 0.5f)
+                    baseCode = (baseCode + 12) % 24;
+                rot = (byte)baseCode;
+            }
+            else
+            {
+                rot = (byte)((uint)(PerlinNoise2D.Hash01(seed, gx, gz, 953) * 24f) % 24u);
+            }
+
+            var placement = new PropPlacement
+            {
+                AssetId = chosen.AssetId,
+                GridX = gx,
+                GridZ = gz,
+                RelX = relX,
+                RelY = relY,
+                RelZ = relZ,
+                RotationCode = rot,
+                Category = chosen.Category,
+                AssetName = chosen.AssetName
+            };
+
+            result.Props.Add(placement);
+            uniquePropGuids.Add(placement.AssetId);
+            result.DebrisPropCount++;
+            result.CellPropCount[gx, gz] = 1;
+            result.CellPropPreviewCategory[gx, gz] = (byte)PropCategory.Debris;
         }
 
         private static WaterBodyKind PickPrimaryWaterKind(WaterBodyKind current, WaterBodyKind candidate)

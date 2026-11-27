@@ -130,7 +130,10 @@ namespace TSTerrainGenerator.Core
         private static readonly PropDef LilyPad02 = new PropDef("90e6eb4a-36ce-47db-b9dc-8ad6d69b12af", "swamp lily pad 02", "Кувшинка 2", PropCategory.Grass, 0.25f, 0.04f, 0f, 1.35f, allowOnWater: true);
         private static readonly PropDef LilyPad03 = new PropDef("9a38a18c-44fd-4dcf-9957-c30e234d8845", "swamp lily pad 03", "Кувшинка цветущая", PropCategory.Grass, 0.25f, 0.26f, 0f, 1.05f, allowOnWater: true);
         private static readonly PropDef LilyFlower = new PropDef("2fa04957-41fa-480b-9099-8939dd25956d", "swamp lily flower", "Водяная лилия", PropCategory.Grass, 0.24f, 0.27f, 0f, 0.90f, allowOnWater: true);
-        private static readonly PropDef SeaweedSmall = new PropDef("9b346719-a894-429f-926b-5b4a3ac3a346", "Seaweed v1 small", "Прибрежные водоросли", PropCategory.Grass, 0.25f, 1.17f, 0f, 0.70f, shorelineOnly: true);
+        private static readonly PropDef SeaweedSmall = new PropDef("9b346719-a894-429f-926b-5b4a3ac3a346", "Seaweed v1 small", "Прибрежные водоросли", PropCategory.Grass, 0.25f, 1.17f, -0.02f, 0.90f, shorelineOnly: true);
+        private static readonly PropDef SwampHorsetail02 = new PropDef("ee883ad9-758f-488e-8c4e-f300abd86e8c", "swamp reed horsetail 02", "Подводный хвощ", PropCategory.Grass, 0.16f, 0.79f, -0.02f, 1.05f, shorelineOnly: true);
+        private static readonly PropDef CoralSmall01 = new PropDef("8526aef4-481d-488e-a191-aa8958e705ec", "Coral v1 small", "Малый коралл 1", PropCategory.Grass, 0.18f, 0.38f, -0.01f, 0.75f, shorelineOnly: true);
+        private static readonly PropDef CoralSmall02 = new PropDef("5e8b4822-a4e3-407d-9736-62381bb83fe4", "Coral v2 small", "Малый коралл 2", PropCategory.Grass, 0.33f, 0.19f, -0.01f, 0.85f, shorelineOnly: true);
         private static readonly PropDef MushroomPatch01 = new PropDef("c5c65fd7-190d-4b9d-8c57-b7f9a2378ee5", "Mushroom Patch (Forest) 01", "Лесные грибы 1", PropCategory.Grass, 0.44f, 0.28f, 0f, 1.10f);
         private static readonly PropDef MushroomPatch02 = new PropDef("3dab9ecb-f25d-43ed-aec1-719d3e5a8928", "Mushroom Patch (Forest) 02", "Лесные грибы 2", PropCategory.Grass, 0.44f, 0.26f, 0f, 1.05f);
         private static readonly PropDef MushroomPatch03 = new PropDef("6f1904bf-6a03-4c3a-a710-2722d23d6397", "Mushroom Patch (Forest) 03", "Лесные грибы 3", PropCategory.Grass, 0.42f, 0.28f, 0f, 0.95f);
@@ -175,6 +178,7 @@ namespace TSTerrainGenerator.Core
         private static readonly PropDef StalagmiteFlowstone = new PropDef("ef0117fb-c8e2-4465-8571-ee7c5d761dff", "Stalagmite flowstone 02", "Натёчный камень", PropCategory.Rocks, 0.50f, 0.74f, -0.04f, 1.00f);
         private static readonly PropDef CoalHeap = new PropDef("31f47e65-9b70-4701-907b-db49e891fe3b", "Cavern Coal Heap", "Куча шлака и угля", PropCategory.Rocks, 0.56f, 0.46f, -0.04f, 0.95f);
         private static readonly PropDef ReefRockBottom = new PropDef("41aa3bd6-ff73-481e-ae82-311908e66e79", "Reef rock bottom", "Прибрежный риф", PropCategory.Rocks, 1.05f, 1.23f, -0.22f, 0.60f, isLarge: true, shorelineOnly: true);
+        private static readonly PropDef ReefRockTop = new PropDef("3cf00ccf-5aa4-4ec7-b2ed-9c491146ab8d", "Reef rock top", "Рифовый камень", PropCategory.Rocks, 0.78f, 0.89f, -0.08f, 0.55f, isLarge: true, shorelineOnly: true);
         private static readonly PropDef AberrationPillarV1 = new PropDef("40f8d09c-4187-4f63-9afe-ca037c9f773b", "piller aberration v1", "Шпиль искажения 1", PropCategory.Rocks, 0.24f, 2.44f, -0.02f, 1.10f);
         private static readonly PropDef AberrationPillarV2 = new PropDef("697f1b7a-43b9-4868-9a22-5075345c7fad", "piller aberration v2", "Шпиль искажения 2", PropCategory.Rocks, 0.22f, 2.14f, -0.02f, 1.00f);
 
@@ -215,8 +219,46 @@ namespace TSTerrainGenerator.Core
         private static readonly PropDef DesertPottery = new PropDef("59cc29d4-a9bc-45e4-b673-013ee49abb3f", "Desert pottery 01", "Глиняные кувшины", PropCategory.Debris, 0.48f, 1.24f, 0f, 0.55f);
         private static readonly PropDef WagonWheel = new PropDef("3ca6cc0f-97b5-49ee-9cc8-52acf64aa330", "wagon_wheel_01", "Колесо телеги", PropCategory.Debris, 0.50f, 0.31f, 0f, 0.40f);
         private static readonly PropDef RoadSign = new PropDef("84e1b0a1-8554-4b06-983d-1aabd07ed245", "Sign (Road) 01", "Дорожный указатель", PropCategory.Debris, 0.32f, 1.77f, 0f, 0.25f);
-        private static readonly PropDef Barnacles01 = new PropDef("f6e51d9f-ae54-48ba-b128-60a01ddb3fad", "Barnacles01", "Ракушки-балянусы", PropCategory.Debris, 0.46f, 0.43f, -0.01f, 0.90f, shorelineOnly: true);
+        private static readonly PropDef Barnacles01 = new PropDef("f6e51d9f-ae54-48ba-b128-60a01ddb3fad", "Barnacles01", "Ракушки-балянусы", PropCategory.Debris, 0.46f, 0.43f, -0.02f, 0.90f, shorelineOnly: true);
         private static readonly PropDef ShellsSet03 = new PropDef("39c41cb8-bf5a-4b7b-8268-09de48bcef92", "shells set 03", "Россыпь раковин", PropCategory.Debris, 0.24f, 0.17f, 0f, 1.05f, shorelineOnly: true);
+        private static readonly PropDef ClamMedium = new PropDef("ecb4cd7d-f59f-4763-b930-64922a77ad82", "clam medium", "Речная раковина", PropCategory.Debris, 0.18f, 0.20f, 0f, 0.85f, shorelineOnly: true);
+        private static readonly PropDef BlueShell02 = new PropDef("152ef8ef-5575-43e8-b1e6-fc02943c41d9", "blue shell 02", "Ракушка", PropCategory.Debris, 0.18f, 0.15f, 0f, 0.80f, shorelineOnly: true);
+        private static readonly PropDef StarfishSmall = new PropDef("b74ae302-b7ea-4218-b13c-1729ddfa8862", "fish star deco 01", "Морская звезда", PropCategory.Debris, 0.16f, 0.11f, 0f, 0.55f, shorelineOnly: true);
+        private static readonly PropDef SunkenAnchorSmall = new PropDef("d8ffef1f-8795-4dae-9368-dfee17965456", "Harbor Decor Ancor01", "Затонувший якорь", PropCategory.Debris, 0.41f, 0.33f, -0.02f, 0.08f, shorelineOnly: true);
+        private static readonly PropDef SunkenClamChest = new PropDef("3f887c93-6887-4393-bfe9-0ecca64d5113", "Clam Chest", "Жемчужная раковина", PropCategory.Debris, 0.44f, 0.49f, -0.04f, 0.05f, shorelineOnly: true);
+
+        // --- E. Engineered Road Cut-Slope Shoring & Embankment Guard Props (grounded, compact <= 1m) ---
+        private static readonly PropDef RoadTimberSupport = new PropDef("5365825c-f0fb-412f-aba3-0c42982a59fc", "Palisade bridge 01 support", "Деревянная подпорка откоса", PropCategory.Debris, 0.46f, 0.97f, -0.01f, 1.35f);
+        private static readonly PropDef RoadShoringPillar2m = new PropDef("e1328389-dd42-4dfd-8dfa-7080f1b6d37f", "support beam 2x2 pillar", "Опорный брус выемки (2м)", PropCategory.Debris, 0.20f, 2.00f, 0f, 0.95f);
+        private static readonly PropDef RoadShoringStake1m = new PropDef("b345d974-c166-4894-a4ed-f676d75896bb", "ship beam 1m", "Упорная свая откоса (1м)", PropCategory.Debris, 0.20f, 1.00f, 0f, 1.15f);
+        private static readonly PropDef RoadCribBeam1x1 = new PropDef("888de99c-97d2-4363-9b77-6327d32dcc2c", "support beam 1x1", "Подпорное бревно", PropCategory.Debris, 0.38f, 0.25f, 0f, 1.10f);
+        private static readonly PropDef RoadStoneBollard = new PropDef("235b8068-24c7-4848-9fed-18ebc604e2ed", "Stone fence 01", "Каменная тумба откоса", PropCategory.Debris, 0.28f, 1.02f, 0f, 1.25f);
+        private static readonly PropDef RoadRopeGuard = new PropDef("fd4a70b2-71e3-4919-9610-ef3cb8500f29", "Harbor Fence 02", "Ограждение насыпи", PropCategory.Debris, 0.42f, 0.48f, 0f, 0.90f);
+
+        private static readonly PropDef[] RoadCutModeratePool =
+        {
+            RoadTimberSupport, RoadShoringStake1m, RoadCribBeam1x1, RoadStoneBollard, RuinsRockpile, RubbleRocksPile
+        };
+
+        private static readonly PropDef[] RoadCutDeepPool =
+        {
+            RoadTimberSupport, RoadShoringPillar2m, RoadShoringStake1m, RoadCribBeam1x1, RoadStoneBollard, RuinsRockpile, Rubble
+        };
+
+        private static readonly PropDef[] RoadCutAridPool =
+        {
+            RoadStoneBollard, RuinsRockpile, DesertRockPile, RubbleRocksPile, RoadCribBeam1x1
+        };
+
+        private static readonly PropDef[] RoadEmbankmentPool =
+        {
+            RoadStoneBollard, RoadRopeGuard, RuinsRockpile, RoadShoringStake1m
+        };
+
+        private static readonly PropDef[] RoadEmbankmentStoneOnlyPool =
+        {
+            RoadStoneBollard, RuinsRockpile, LavaDebris
+        };
 
         private static readonly PropDef[] EmptyProps = Array.Empty<PropDef>();
         private static readonly PropDef[] AllUniqueProps;
@@ -224,6 +266,7 @@ namespace TSTerrainGenerator.Core
         private static readonly Dictionary<PropCategory, PropDef[]> WaterPools;
         private static readonly Dictionary<(BiomeId, PropCategory), PropDef[]> ShorelinePools;
         private static readonly Dictionary<(WaterBodyKind, PropCategory), PropDef[]> WaterKindShorelinePools;
+        private static readonly Dictionary<(BiomeId, WaterBodyKind), PropDef[]> UnderwaterBedPools;
 
         static PropCatalog()
         {
@@ -231,6 +274,7 @@ namespace TSTerrainGenerator.Core
             WaterPools = new Dictionary<PropCategory, PropDef[]>();
             ShorelinePools = new Dictionary<(BiomeId, PropCategory), PropDef[]>();
             WaterKindShorelinePools = new Dictionary<(WaterBodyKind, PropCategory), PropDef[]>();
+            UnderwaterBedPools = new Dictionary<(BiomeId, WaterBodyKind), PropDef[]>();
 
             // Grassland (Луга): open sunny meadow — flowers, ferns, bushes, rare solitary trees, small field stones
             RegisterBiome(BiomeId.Grassland,
@@ -368,7 +412,111 @@ namespace TSTerrainGenerator.Core
             foreach (var kv in WaterPools) Collect(kv.Value);
             foreach (var kv in ShorelinePools) Collect(kv.Value);
             foreach (var kv in WaterKindShorelinePools) Collect(kv.Value);
+
+            // Curated underwater riverbed / lakebed / seabed pools (pebbles, weeds, seaweed, shells, sunken roots/logs, rare relics)
+            BuildUnderwaterBedPools();
+            foreach (var kv in UnderwaterBedPools) Collect(kv.Value);
+
+            Collect(RoadCutModeratePool);
+            Collect(RoadCutDeepPool);
+            Collect(RoadCutAridPool);
+            Collect(RoadEmbankmentPool);
+            Collect(RoadEmbankmentStoneOnlyPool);
+
             AllUniqueProps = unique.ToArray();
+        }
+
+        private static void BuildUnderwaterBedPools()
+        {
+            var riverTemperate = new[]
+            {
+                RockPebbles01, RockSmall, MossRock01, RubblePebbles,
+                Fern01, SwampHorsetail01, SwampHorsetail02, SeaweedSmall,
+                Root01, Root02, LogWithMoss, ClamMedium, ShellsSet03, BonePile01
+            };
+
+            var streamTemperate = new[]
+            {
+                RockPebbles01, RockSmall, MossRock01, Fern01, Root02, ClamMedium
+            };
+
+            var lakeTemperate = new[]
+            {
+                RockPebbles01, RockSmall, MossRock01, Fern01, SwampHorsetail01, SwampHorsetail02, SeaweedSmall,
+                ShellsSet03, ClamMedium, BlueShell02, Barnacles01, LogWithMoss, Root01, Root03,
+                BrokenBarrel, SunkenAnchorSmall, BonePile01
+            };
+
+            var seaCoastal = new[]
+            {
+                RockPebbles01, RockSmall, MossRock01, SeaweedSmall, CoralSmall01, CoralSmall02, ReefRockTop, ReefRockBottom,
+                ShellsSet03, ClamMedium, BlueShell02, StarfishSmall, Barnacles01,
+                SunkenAnchorSmall, SunkenClamChest, BrokenBarrel, Skeleton01
+            };
+
+            var volcanicBed = new[]
+            {
+                RockPebbles01, CoalHeap, LavaDebris, RubblePebbles, BonePile01, SkullPile, Skeleton01
+            };
+
+            var snowBed = new[]
+            {
+                RockPebbles01, RockSmall, RubblePebbles, Crystal03, Root02, PineChopped, BonePile01
+            };
+
+            var aberrationBed = new[]
+            {
+                RockPebbles01, Polips01, ShroomHat01, Crystal03, AberrationDecor03, BonePile01, SkullPile
+            };
+
+            var swampBed = new[]
+            {
+                Fern01, SwampHorsetail01, SwampHorsetail02, SeaweedSmall, MossRock01, RockPebbles01,
+                Root01, Root02, Root03, LogWithMoss, BonePile01, AnimalSkull, Skeleton01
+            };
+
+            var ruinsBed = new[]
+            {
+                RockPebbles01, RubblePebbles, Rubble, RuinsRockpile, MossRock01,
+                Fern01, SeaweedSmall, ShellsSet03, BrokenBarrel, SunkenAnchorSmall, Skeleton01
+            };
+
+            WaterBodyKind[] kinds = { WaterBodyKind.Stream, WaterBodyKind.River, WaterBodyKind.Lake, WaterBodyKind.Natural };
+            foreach (BiomeId biome in Enum.GetValues(typeof(BiomeId)))
+            {
+                for (int k = 0; k < kinds.Length; k++)
+                {
+                    WaterBodyKind wk = kinds[k];
+                    PropDef[] pool;
+
+                    switch (biome)
+                    {
+                        case BiomeId.Volcanic:
+                            pool = volcanicBed;
+                            break;
+                        case BiomeId.Snow:
+                            pool = snowBed;
+                            break;
+                        case BiomeId.Aberration:
+                            pool = aberrationBed;
+                            break;
+                        case BiomeId.Swamp:
+                            pool = swampBed;
+                            break;
+                        case BiomeId.AncientRuins:
+                            pool = wk == WaterBodyKind.Natural ? seaCoastal : ruinsBed;
+                            break;
+                        default:
+                            pool = wk == WaterBodyKind.Stream ? streamTemperate
+                                 : wk == WaterBodyKind.River ? riverTemperate
+                                 : wk == WaterBodyKind.Natural ? seaCoastal
+                                 : lakeTemperate;
+                            break;
+                    }
+
+                    UnderwaterBedPools[(biome, wk)] = pool;
+                }
+            }
         }
 
         private static void RegisterBiome(BiomeId biome, PropDef[] trees, PropDef[] grass, PropDef[] rocks, PropDef[] debris)
@@ -430,6 +578,28 @@ namespace TSTerrainGenerator.Core
                 return specific;
             }
             return GetShorelineProps(biome, category);
+        }
+
+        public static IReadOnlyList<PropDef> GetUnderwaterBedProps(BiomeId biome, WaterBodyKind waterKind)
+        {
+            WaterBodyKind effectiveKind = waterKind == WaterBodyKind.None ? WaterBodyKind.River : waterKind;
+            return UnderwaterBedPools.TryGetValue((biome, effectiveKind), out var arr) ? arr : EmptyProps;
+        }
+
+        public static IReadOnlyList<PropDef> GetRoadCutRetainingProps(BiomeId biome, bool deepCut)
+        {
+            if (biome == BiomeId.Volcanic || biome == BiomeId.Aberration)
+                return RoadEmbankmentStoneOnlyPool;
+            if (biome == BiomeId.Desert)
+                return RoadCutAridPool;
+            return deepCut ? RoadCutDeepPool : RoadCutModeratePool;
+        }
+
+        public static IReadOnlyList<PropDef> GetRoadEmbankmentGuardProps(BiomeId biome)
+        {
+            if (biome == BiomeId.Volcanic || biome == BiomeId.Aberration)
+                return RoadEmbankmentStoneOnlyPool;
+            return RoadEmbankmentPool;
         }
 
         public static string GetCategoryNameRu(PropCategory category)

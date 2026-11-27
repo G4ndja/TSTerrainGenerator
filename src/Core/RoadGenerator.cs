@@ -14,6 +14,11 @@ namespace TSTerrainGenerator.Core
         public bool[,] IsManualRoad { get; }
         public bool[,] IsRoadShoulder { get; }
         public float[,] FinalStepFloat { get; }
+        public float[,] RoadDistance { get; }
+        public float[,] RoadCutDepth { get; }
+        public float[,] RoadFillHeight { get; }
+        public float[,] NearbyRoadCut { get; }
+        public float[,] NearbyRoadFill { get; }
 
         public RoadNetworkResult(int w, int d)
         {
@@ -24,12 +29,26 @@ namespace TSTerrainGenerator.Core
             IsManualRoad = new bool[w, d];
             IsRoadShoulder = new bool[w, d];
             FinalStepFloat = new float[w, d];
+            RoadDistance = new float[w, d];
+            RoadCutDepth = new float[w, d];
+            RoadFillHeight = new float[w, d];
+            NearbyRoadCut = new float[w, d];
+            NearbyRoadFill = new float[w, d];
+
+            for (int gz = 0; gz < d; gz++)
+                for (int gx = 0; gx < w; gx++)
+                    RoadDistance[gx, gz] = 999f;
         }
     }
 
     /// <summary>
-    /// Heightmap-aware A* least-cost pathfinding and elevation/shoulder grading engine for medieval 2x2 roads.
-    /// Uses a flat-array binary min-heap for fast performance even on 128x128 (256x256 unit) maps.
+    /// Heightmap-aware 8-way A* least-cost pathfinding and civil-engineering cut/embankment terraforming engine
+    /// for both procedural and brush-painted medieval 2x2 roads:
+    /// - Routes procedural roads smoothly around steep cliffs, crags, and water bodies via natural passes/valleys.
+    /// - Extracts a topology-preserving medial spine for ANY road mask (1..16+ cells wide, junctions, curves),
+    ///   smooths longitudinal hills/dips into realistic cuts (выемки) and valley embankments (насыпи) while
+    ///   preserving macro-topography, and levels every perpendicular road cross-section 100% flat.
+    /// - Grades adaptive lateral cut & embankment slopes outward with smooth S-curves and stone-retaining metrics.
     /// </summary>
     public static class RoadGenerator
     {
@@ -148,10 +167,22 @@ namespace TSTerrainGenerator.Core
         private static readonly int[] OrthoDx = { 0, 1, 0, -1 };
         private static readonly int[] OrthoDz = { 1, 0, -1, 0 };
 
+        private static readonly int[] Dir8Dx = { 0, 1, 0, -1, 1, 1, -1, -1 };
+        private static readonly int[] Dir8Dz = { 1, 0, -1, 0, 1, -1, -1, 1 };
+        private static readonly float[] Dir8StepLen =
+        {
+            1.0f, 1.0f, 1.0f, 1.0f,
+            1.41421356f, 1.41421356f, 1.41421356f, 1.41421356f
+        };
+
+        // Clockwise 8-ring around cell p for Rosenfeld (8,4) simple-point topology test
+        private static readonly int[] Ring8Dx = { 0, 1, 1, 1, 0, -1, -1, -1 };
+        private static readonly int[] Ring8Dz = { 1, 1, 0, -1, -1, -1, 0, 1 };
+
         /// <summary>
         /// Generates auto-roads (if configured), merges manual road paint/erase masks,
-        /// smooths the longitudinal road profile, applies RoadElevationOffsetSteps (cut/embankment),
-        /// and smoothly grades shoulders into the surrounding terrain.
+        /// carves hill cuts & builds valley embankments along a smooth medial spine while keeping
+        /// cross-sections 100% level, and grades adaptive lateral cut/embankment slopes.
         /// </summary>
         public static RoadNetworkResult Generate(
             TerrainGenSettings settings,
@@ -183,7 +214,7 @@ namespace TSTerrainGenerator.Core
             if (!wantsAuto && !hasManualEdits)
                 return net;
 
-            // Step 1: Run heightmap-aware A* pathfinding for auto-roads
+            // Step 1: Run 8-way obstacle-avoiding A* pathfinding for procedural auto-roads
             var centerline = new bool[w, d];
             if (wantsAuto)
             {
@@ -239,7 +270,7 @@ namespace TSTerrainGenerator.Core
             if (!net.HasAnyRoads)
                 return net;
 
-            // Step 4: Smooth road elevation profile, apply RoadElevationOffsetSteps (cut/embankment), and grade shoulders
+            // Step 4: Unified transverse leveling, longitudinal cut/embankment terraforming & lateral slope grading
             ApplyRoadElevationAndShoulders(settings, net, waterMask, w, d);
 
             return net;
@@ -255,14 +286,69 @@ namespace TSTerrainGenerator.Core
             int d)
         {
             var meanderNoise = new PerlinNoise2D(settings.Seed ^ 0x4A3C91B7);
-            float meanderScale = Math.Max(6f, Math.Min(w, d) * 0.22f);
+            float meanderScale = Math.Max(8f, Math.Min(w, d) * 0.24f);
             float effectiveMeander = settings.AutoRoadLayout == AutoRoadLayout.WindingValleyPath
                 ? Math.Max(0.45f, settings.RoadMeanderStrength * 1.45f)
                 : settings.RoadMeanderStrength;
 
-            // Precompute per-cell static traversal cost (base + meander + water + mild border margin)
+            float[,] macroStep = ComputeMacroSmoothedField(stepField, w, d, passes: 4);
+            float minStep = float.MaxValue;
+            float maxStep = float.MinValue;
+            for (int gz = 0; gz < d; gz++)
+            {
+                for (int gx = 0; gx < w; gx++)
+                {
+                    float ms = macroStep[gx, gz];
+                    if (ms < minStep) minStep = ms;
+                    if (ms > maxStep) maxStep = ms;
+                }
+            }
+            float span = Math.Max(1.0f, maxStep - minStep);
+
+            // Precompute 3-cell proximity to water so procedural roads leave scenic beaches/banks intact
+            // instead of scraping 1 pixel along lakeshores or running lengthwise down streams.
+            var waterRing = new byte[w, d];
+            var wq = new Queue<GridPoint>(w * d / 4);
+            for (int gz = 0; gz < d; gz++)
+            {
+                for (int gx = 0; gx < w; gx++)
+                {
+                    if (waterMask[gx, gz])
+                    {
+                        waterRing[gx, gz] = 0;
+                        wq.Enqueue(new GridPoint(gx, gz));
+                    }
+                    else
+                    {
+                        waterRing[gx, gz] = 255;
+                    }
+                }
+            }
+            while (wq.Count > 0)
+            {
+                var cur = wq.Dequeue();
+                byte curR = waterRing[cur.X, cur.Z];
+                if (curR >= 3)
+                    continue;
+                byte nextR = (byte)(curR + 1);
+                for (int dir = 0; dir < 8; dir++)
+                {
+                    int nx = cur.X + Dir8Dx[dir];
+                    int nz = cur.Z + Dir8Dz[dir];
+                    if ((uint)nx >= (uint)w || (uint)nz >= (uint)d)
+                        continue;
+                    if (waterRing[nx, nz] <= nextR)
+                        continue;
+                    waterRing[nx, nz] = nextR;
+                    wq.Enqueue(new GridPoint(nx, nz));
+                }
+            }
+
+            // Compute local 8-neighbor cliff gradient & water proximity so roads skirt around cliffs, crags & lakes
+            var localMaxGrad = new float[w, d];
             var cellCost = new float[w * d];
             float slopeWeight = PerlinNoise2D.Clamp01(settings.RoadSlopeAvoidance);
+            float effAvoid = 0.22f + slopeWeight * 0.78f;
 
             for (int gz = 0; gz < d; gz++)
             {
@@ -270,23 +356,82 @@ namespace TSTerrainGenerator.Core
                 for (int gx = 0; gx < w; gx++)
                 {
                     int idx = gz * w + gx;
+                    float curH = stepField[gx, gz];
+                    float maxGrad = 0f;
+                    int adjWaterCount = 0;
+
+                    for (int dir = 0; dir < 8; dir++)
+                    {
+                        int nx = gx + Dir8Dx[dir];
+                        int nz = gz + Dir8Dz[dir];
+                        if ((uint)nx >= (uint)w || (uint)nz >= (uint)d)
+                            continue;
+
+                        float g = Math.Abs(stepField[nx, nz] - curH) / Dir8StepLen[dir];
+                        if (g > maxGrad)
+                            maxGrad = g;
+                        if (waterMask[nx, nz])
+                            adjWaterCount++;
+                    }
+                    localMaxGrad[gx, gz] = maxGrad;
+
                     float mNoise = meanderNoise.SampleFbm01(gx, gz, meanderScale, 2, 0.5f, 2.0f);
-                    float cost = 1.0f + mNoise * effectiveMeander * 2.8f;
+                    float cost = 1.0f + mNoise * effectiveMeander * 2.6f;
 
-                    // Encourage roads with high slope avoidance to hug lower valleys
-                    cost += slopeWeight * normHeight[gx, gz] * 4.5f;
+                    // Valley & saddle preference: gently guides roads around hills via passes while allowing highland climbs
+                    float relMacro = PerlinNoise2D.Clamp01((macroStep[gx, gz] - minStep) / span);
+                    cost += effAvoid * (relMacro * 3.0f + relMacro * relMacro * 8.5f);
 
-                    if (waterMask[gx, gz])
-                        cost += settings.RoadAllowBridgesOverWater ? 3.5f : 220f;
+                    // Strong summit / crag avoidance on steep mountain ridges
+                    if (relMacro > 0.76f)
+                    {
+                        float peak = (relMacro - 0.76f) / 0.24f;
+                        cost += effAvoid * peak * peak * 58.0f;
+                    }
+
+                    // Critical obstacle avoidance: steep cliffs & abrupt escarpments
+                    if (maxGrad > 0.95f)
+                    {
+                        float ex = maxGrad - 0.95f;
+                        cost += effAvoid * (ex * 12.0f + ex * ex * 28.0f);
+                        if (maxGrad >= 2.1f)
+                        {
+                            float cliff = maxGrad - 2.0f;
+                            cost += effAvoid * cliff * cliff * 65.0f;
+                        }
+                    }
+
+                    // Water body & shoreline buffer avoidance:
+                    // - Preserves beaches/reeds around lakes & alongside rivers
+                    // - Crosses narrow streams/rivers perpendicularly when bridges are enabled, avoiding wide lake interiors
+                    byte wr = waterRing[gx, gz];
+                    if (wr == 0)
+                    {
+                        if (settings.RoadAllowBridgesOverWater)
+                            cost += adjWaterCount >= 7 ? 165.0f : 34.0f;
+                        else
+                            cost += 650.0f;
+                    }
+                    else if (wr == 1)
+                    {
+                        cost += settings.RoadAllowBridgesOverWater ? 9.5f : 24.0f;
+                    }
+                    else if (wr == 2)
+                    {
+                        cost += settings.RoadAllowBridgesOverWater ? 3.0f : 6.5f;
+                    }
+                    else if (wr == 3 && !settings.RoadAllowBridgesOverWater)
+                    {
+                        cost += 1.6f;
+                    }
 
                     if (nearEdgeZ || gx == 0 || gx == w - 1)
-                        cost += 0.55f;
+                        cost += 0.65f;
 
                     cellCost[idx] = cost;
                 }
             }
 
-            // Reusable A* working buffers across all path segments
             int total = w * d;
             var gScore = new float[total];
             var cameFrom = new int[total];
@@ -302,45 +447,45 @@ namespace TSTerrainGenerator.Core
                     bool horizontal = w > d || (w == d && (settings.Seed & 1) == 0);
                     if (horizontal)
                     {
-                        var start = PickBestBorderPoint(BorderSide.West, normHeight, stepField, waterMask, settings, 11);
-                        var end = PickBestBorderPoint(BorderSide.East, normHeight, stepField, waterMask, settings, 29);
-                        RunAStarSegment(start, end, stepField, cellCost, slopeWeight, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
+                        var start = PickBestBorderPoint(BorderSide.West, normHeight, macroStep, localMaxGrad, waterMask, settings, 11);
+                        var end = PickBestBorderPoint(BorderSide.East, normHeight, macroStep, localMaxGrad, waterMask, settings, 29);
+                        RunAStarSegment(start, end, stepField, macroStep, cellCost, waterMask, effAvoid, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
                     }
                     else
                     {
-                        var start = PickBestBorderPoint(BorderSide.South, normHeight, stepField, waterMask, settings, 13);
-                        var end = PickBestBorderPoint(BorderSide.North, normHeight, stepField, waterMask, settings, 31);
-                        RunAStarSegment(start, end, stepField, cellCost, slopeWeight, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
+                        var start = PickBestBorderPoint(BorderSide.South, normHeight, macroStep, localMaxGrad, waterMask, settings, 13);
+                        var end = PickBestBorderPoint(BorderSide.North, normHeight, macroStep, localMaxGrad, waterMask, settings, 31);
+                        RunAStarSegment(start, end, stepField, macroStep, cellCost, waterMask, effAvoid, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
                     }
                     break;
                 }
 
                 case AutoRoadLayout.Crossroads:
                 {
-                    var hub = PickCentralHub(normHeight, stepField, waterMask, settings, w, d);
-                    var west = PickBestBorderPoint(BorderSide.West, normHeight, stepField, waterMask, settings, 17);
-                    var east = PickBestBorderPoint(BorderSide.East, normHeight, stepField, waterMask, settings, 37);
-                    var south = PickBestBorderPoint(BorderSide.South, normHeight, stepField, waterMask, settings, 53);
-                    var north = PickBestBorderPoint(BorderSide.North, normHeight, stepField, waterMask, settings, 71);
+                    var hub = PickCentralHub(normHeight, macroStep, localMaxGrad, waterMask, settings, w, d);
+                    var west = PickBestBorderPoint(BorderSide.West, normHeight, macroStep, localMaxGrad, waterMask, settings, 17);
+                    var east = PickBestBorderPoint(BorderSide.East, normHeight, macroStep, localMaxGrad, waterMask, settings, 37);
+                    var south = PickBestBorderPoint(BorderSide.South, normHeight, macroStep, localMaxGrad, waterMask, settings, 53);
+                    var north = PickBestBorderPoint(BorderSide.North, normHeight, macroStep, localMaxGrad, waterMask, settings, 71);
 
-                    RunAStarSegment(west, hub, stepField, cellCost, slopeWeight, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
-                    RunAStarSegment(hub, east, stepField, cellCost, slopeWeight, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
-                    RunAStarSegment(south, hub, stepField, cellCost, slopeWeight, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
-                    RunAStarSegment(hub, north, stepField, cellCost, slopeWeight, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
+                    RunAStarSegment(west, hub, stepField, macroStep, cellCost, waterMask, effAvoid, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
+                    RunAStarSegment(hub, east, stepField, macroStep, cellCost, waterMask, effAvoid, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
+                    RunAStarSegment(south, hub, stepField, macroStep, cellCost, waterMask, effAvoid, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
+                    RunAStarSegment(hub, north, stepField, macroStep, cellCost, waterMask, effAvoid, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
                     break;
                 }
 
                 case AutoRoadLayout.ForkThreeWay:
                 {
-                    var hub = PickCentralHub(normHeight, stepField, waterMask, settings, w, d);
+                    var hub = PickCentralHub(normHeight, macroStep, localMaxGrad, waterMask, settings, w, d);
                     int omittedSide = ((settings.Seed % 4) + 4) % 4;
                     BorderSide[] sides = { BorderSide.West, BorderSide.North, BorderSide.East, BorderSide.South };
                     for (int i = 0; i < 4; i++)
                     {
                         if (i == omittedSide)
                             continue;
-                        var anchor = PickBestBorderPoint(sides[i], normHeight, stepField, waterMask, settings, 19 + i * 23);
-                        RunAStarSegment(anchor, hub, stepField, cellCost, slopeWeight, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
+                        var anchor = PickBestBorderPoint(sides[i], normHeight, macroStep, localMaxGrad, waterMask, settings, 19 + i * 23);
+                        RunAStarSegment(anchor, hub, stepField, macroStep, cellCost, waterMask, effAvoid, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
                     }
                     break;
                 }
@@ -355,22 +500,22 @@ namespace TSTerrainGenerator.Core
 
                     if (!flipDiag)
                     {
-                        start = PickCornerBorderPoint(BorderSide.West, 0.12f, 0.42f, normHeight, stepField, waterMask, settings, 41);
-                        end = PickCornerBorderPoint(BorderSide.East, 0.58f, 0.88f, normHeight, stepField, waterMask, settings, 67);
-                        wp1 = PickRegionValleyPoint(0.26f, 0.44f, 0.55f, 0.82f, normHeight, stepField, waterMask, settings, w, d);
-                        wp2 = PickRegionValleyPoint(0.56f, 0.74f, 0.18f, 0.45f, normHeight, stepField, waterMask, settings, w, d);
+                        start = PickCornerBorderPoint(BorderSide.West, 0.12f, 0.44f, normHeight, macroStep, localMaxGrad, waterMask, settings, 41);
+                        end = PickCornerBorderPoint(BorderSide.East, 0.56f, 0.88f, normHeight, macroStep, localMaxGrad, waterMask, settings, 67);
+                        wp1 = PickRegionValleyPoint(0.24f, 0.46f, 0.52f, 0.84f, normHeight, macroStep, localMaxGrad, waterMask, settings, w, d);
+                        wp2 = PickRegionValleyPoint(0.54f, 0.76f, 0.16f, 0.48f, normHeight, macroStep, localMaxGrad, waterMask, settings, w, d);
                     }
                     else
                     {
-                        start = PickCornerBorderPoint(BorderSide.West, 0.58f, 0.88f, normHeight, stepField, waterMask, settings, 43);
-                        end = PickCornerBorderPoint(BorderSide.East, 0.12f, 0.42f, normHeight, stepField, waterMask, settings, 73);
-                        wp1 = PickRegionValleyPoint(0.26f, 0.44f, 0.18f, 0.45f, normHeight, stepField, waterMask, settings, w, d);
-                        wp2 = PickRegionValleyPoint(0.56f, 0.74f, 0.55f, 0.82f, normHeight, stepField, waterMask, settings, w, d);
+                        start = PickCornerBorderPoint(BorderSide.West, 0.56f, 0.88f, normHeight, macroStep, localMaxGrad, waterMask, settings, 43);
+                        end = PickCornerBorderPoint(BorderSide.East, 0.12f, 0.44f, normHeight, macroStep, localMaxGrad, waterMask, settings, 73);
+                        wp1 = PickRegionValleyPoint(0.24f, 0.46f, 0.16f, 0.48f, normHeight, macroStep, localMaxGrad, waterMask, settings, w, d);
+                        wp2 = PickRegionValleyPoint(0.54f, 0.76f, 0.52f, 0.84f, normHeight, macroStep, localMaxGrad, waterMask, settings, w, d);
                     }
 
-                    RunAStarSegment(start, wp1, stepField, cellCost, slopeWeight, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
-                    RunAStarSegment(wp1, wp2, stepField, cellCost, slopeWeight, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
-                    RunAStarSegment(wp2, end, stepField, cellCost, slopeWeight, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
+                    RunAStarSegment(start, wp1, stepField, macroStep, cellCost, waterMask, effAvoid, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
+                    RunAStarSegment(wp1, wp2, stepField, macroStep, cellCost, waterMask, effAvoid, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
+                    RunAStarSegment(wp2, end, stepField, macroStep, cellCost, waterMask, effAvoid, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
                     break;
                 }
             }
@@ -380,8 +525,10 @@ namespace TSTerrainGenerator.Core
             GridPoint start,
             GridPoint goal,
             float[,] stepField,
+            float[,] macroStep,
             float[] cellCost,
-            float slopeWeight,
+            bool[,] waterMask,
+            float effAvoid,
             int w,
             int d,
             float[] gScore,
@@ -409,7 +556,9 @@ namespace TSTerrainGenerator.Core
             cameFrom[startIdx] = -1;
             heap.Push(startIdx, Heuristic(start.X, start.Z, goal.X, goal.Z));
 
-            float anchorAvgStep = 0.5f * (stepField[start.X, start.Z] + stepField[goal.X, goal.Z]);
+            float startMacro = macroStep[start.X, start.Z];
+            float goalMacro = macroStep[goal.X, goal.Z];
+            float totalSpanDist = Math.Max(1f, Heuristic(start.X, start.Z, goal.X, goal.Z));
             bool found = false;
 
             while (heap.Count > 0)
@@ -428,12 +577,13 @@ namespace TSTerrainGenerator.Core
                 int cx = current % w;
                 int cz = current / w;
                 float curStep = stepField[cx, cz];
+                float curMacro = macroStep[cx, cz];
                 float curG = gScore[current];
 
-                for (int dir = 0; dir < 4; dir++)
+                for (int dir = 0; dir < 8; dir++)
                 {
-                    int nx = cx + OrthoDx[dir];
-                    int nz = cz + OrthoDz[dir];
+                    int nx = cx + Dir8Dx[dir];
+                    int nz = cz + Dir8Dz[dir];
                     if ((uint)nx >= (uint)w || (uint)nz >= (uint)d)
                         continue;
 
@@ -441,11 +591,42 @@ namespace TSTerrainGenerator.Core
                     if (closedStamp[nIdx] == stamp)
                         continue;
 
+                    // Prevent diagonal corner-cutting across water when bridges are disabled
+                    if (dir >= 4 && !waterMask[cx, cz] && !waterMask[nx, nz] &&
+                        waterMask[nx, cz] && waterMask[cx, nz])
+                    {
+                        continue;
+                    }
+
+                    float stepLen = Dir8StepLen[dir];
                     float nextStep = stepField[nx, nz];
-                    float dh = Math.Abs(nextStep - curStep);
-                    float slopePenalty = slopeWeight * (dh * 12.0f + dh * dh * 24.0f);
-                    float contourPenalty = slopeWeight * Math.Abs(nextStep - anchorAvgStep) * 1.25f;
-                    float edgeCost = cellCost[nIdx] + slopePenalty + contourPenalty;
+                    float nextMacro = macroStep[nx, nz];
+
+                    float microGrade = Math.Abs(nextStep - curStep) / stepLen;
+                    float macroGrade = Math.Abs(nextMacro - curMacro) / stepLen;
+                    float grade = microGrade * 0.65f + macroGrade * 0.35f;
+
+                    // Superlinear longitudinal slope penalty forces gentle contour switchbacks / hill detours
+                    float slopePenalty = effAvoid * (
+                        grade * 11.0f +
+                        grade * grade * 30.0f +
+                        (grade > 1.35f ? (grade - 1.35f) * (grade - 1.35f) * 65.0f : 0f));
+
+                    // Guide smoothly toward the natural grade line between start and goal without fighting valleys
+                    float remFrac = PerlinNoise2D.Clamp01(1f - Heuristic(nx, nz, goal.X, goal.Z) / totalSpanDist);
+                    float idealLineH = startMacro + (goalMacro - startMacro) * remFrac;
+                    float aboveIdeal = Math.Max(0f, nextMacro - idealLineH);
+                    float ridgeDetourPenalty = effAvoid * aboveIdeal * 1.85f;
+
+                    float baseCost = dir < 4
+                        ? cellCost[nIdx]
+                        : 0.5f * (cellCost[nIdx] + Math.Min(cellCost[cz * w + nx], cellCost[nz * w + cx]));
+
+                    // Reuse already-built road centerline cheaply at junctions so forks merge cleanly
+                    if (centerline[nx, nz])
+                        baseCost = Math.Max(1.0f, baseCost * 0.45f);
+
+                    float edgeCost = baseCost * stepLen + (slopePenalty + ridgeDetourPenalty) * stepLen;
                     float tentativeG = curG + edgeCost;
 
                     if (visitStamp[nIdx] != stamp || tentativeG < gScore[nIdx])
@@ -453,30 +634,128 @@ namespace TSTerrainGenerator.Core
                         visitStamp[nIdx] = stamp;
                         gScore[nIdx] = tentativeG;
                         cameFrom[nIdx] = current;
-                        float f = tentativeG + Heuristic(nx, nz, goal.X, goal.Z);
-                        heap.Push(nIdx, f);
+                        heap.Push(nIdx, tentativeG + Heuristic(nx, nz, goal.X, goal.Z));
                     }
                 }
             }
 
-            if (found)
+            if (!found)
             {
-                int cur = goalIdx;
-                int guard = w * d + 4;
-                while (cur >= 0 && guard-- > 0)
+                RasterizeFallback(start, goal, centerline);
+                return;
+            }
+
+            var rawRev = new List<GridPoint>(w + d);
+            int cur = goalIdx;
+            int guard = w * d + 4;
+            while (cur >= 0 && guard-- > 0)
+            {
+                rawRev.Add(new GridPoint(cur % w, cur / w));
+                if (cur == startIdx)
+                    break;
+                cur = cameFrom[cur];
+            }
+            rawRev.Reverse();
+
+            // Obstacle-safe curve fairing: rounds stiff 90/45-degree A* grid corners into graceful bends
+            // without stepping into forbidden water or steep cliffs!
+            if (rawRev.Count >= 4)
+            {
+                int nPts = rawRev.Count;
+                var fx = new float[nPts];
+                var fz = new float[nPts];
+                var nxArr = new float[nPts];
+                var nzArr = new float[nPts];
+                for (int i = 0; i < nPts; i++)
                 {
-                    int rx = cur % w;
-                    int rz = cur / w;
-                    centerline[rx, rz] = true;
-                    if (cur == startIdx)
-                        break;
-                    cur = cameFrom[cur];
+                    fx[i] = rawRev[i].X;
+                    fz[i] = rawRev[i].Z;
+                }
+
+                for (int iter = 0; iter < 6; iter++)
+                {
+                    nxArr[0] = fx[0];
+                    nzArr[0] = fz[0];
+                    nxArr[nPts - 1] = fx[nPts - 1];
+                    nzArr[nPts - 1] = fz[nPts - 1];
+
+                    for (int i = 1; i < nPts - 1; i++)
+                    {
+                        float candX = 0.50f * fx[i] + 0.25f * (fx[i - 1] + fx[i + 1]);
+                        float candZ = 0.50f * fz[i] + 0.25f * (fz[i - 1] + fz[i + 1]);
+                        int rx = Math.Clamp((int)Math.Round(candX), 0, w - 1);
+                        int rz = Math.Clamp((int)Math.Round(candZ), 0, d - 1);
+                        int ox = Math.Clamp((int)Math.Round(fx[i]), 0, w - 1);
+                        int oz = Math.Clamp((int)Math.Round(fz[i]), 0, d - 1);
+
+                        bool entersNewWater = waterMask[rx, rz] && !waterMask[ox, oz];
+                        bool jumpsCliff = Math.Abs(stepField[rx, rz] - stepField[ox, oz]) > 2.2f;
+                        if (!entersNewWater && !jumpsCliff)
+                        {
+                            nxArr[i] = candX;
+                            nzArr[i] = candZ;
+                        }
+                        else
+                        {
+                            nxArr[i] = fx[i];
+                            nzArr[i] = fz[i];
+                        }
+                    }
+
+                    Array.Copy(nxArr, fx, nPts);
+                    Array.Copy(nzArr, fz, nPts);
+                }
+
+                rawRev.Clear();
+                for (int i = 0; i < nPts; i++)
+                {
+                    GridPoint pt = new GridPoint(
+                        Math.Clamp((int)Math.Round(fx[i]), 0, w - 1),
+                        Math.Clamp((int)Math.Round(fz[i]), 0, d - 1));
+                    if (rawRev.Count == 0 || rawRev[rawRev.Count - 1].X != pt.X || rawRev[rawRev.Count - 1].Z != pt.Z)
+                        rawRev.Add(pt);
                 }
             }
-            else
+
+            // Stamp 100% 4-connected orthogonal path between smoothed points
+            for (int i = 0; i < rawRev.Count; i++)
             {
-                // Fallback direct orthogonal rasterization so road layout never fails
-                RasterizeFallback(start, goal, centerline);
+                if (i == 0)
+                {
+                    centerline[rawRev[0].X, rawRev[0].Z] = true;
+                    continue;
+                }
+
+                int x = rawRev[i - 1].X;
+                int z = rawRev[i - 1].Z;
+                int tx = rawRev[i].X;
+                int tz = rawRev[i].Z;
+
+                while (x != tx || z != tz)
+                {
+                    int dx = tx - x;
+                    int dz = tz - z;
+                    if (dx != 0 && dz != 0)
+                    {
+                        int cAx = x + Math.Sign(dx), cAz = z;
+                        int cBx = x, cBz = z + Math.Sign(dz);
+                        float costA = cellCost[cAz * w + cAx];
+                        float costB = cellCost[cBz * w + cBx];
+                        if (Math.Abs(dx) > Math.Abs(dz) || (Math.Abs(dx) == Math.Abs(dz) && costA <= costB))
+                            x = cAx;
+                        else
+                            z = cBz;
+                    }
+                    else if (dx != 0)
+                    {
+                        x += Math.Sign(dx);
+                    }
+                    else
+                    {
+                        z += Math.Sign(dz);
+                    }
+                    centerline[x, z] = true;
+                }
             }
         }
 
@@ -505,12 +784,13 @@ namespace TSTerrainGenerator.Core
         private static GridPoint PickBestBorderPoint(
             BorderSide side,
             float[,] normHeight,
-            float[,] stepField,
+            float[,] macroStep,
+            float[,] localMaxGrad,
             bool[,] waterMask,
             TerrainGenSettings settings,
             int salt)
         {
-            return PickCornerBorderPoint(side, 0.20f, 0.80f, normHeight, stepField, waterMask, settings, salt);
+            return PickCornerBorderPoint(side, 0.18f, 0.82f, normHeight, macroStep, localMaxGrad, waterMask, settings, salt);
         }
 
         private static GridPoint PickCornerBorderPoint(
@@ -518,7 +798,8 @@ namespace TSTerrainGenerator.Core
             float minFrac,
             float maxFrac,
             float[,] normHeight,
-            float[,] stepField,
+            float[,] macroStep,
+            float[,] localMaxGrad,
             bool[,] waterMask,
             TerrainGenSettings settings,
             int salt)
@@ -539,7 +820,11 @@ namespace TSTerrainGenerator.Core
                 int gx = side == BorderSide.West ? 0 : side == BorderSide.East ? w - 1 : i;
                 int gz = side == BorderSide.South ? 0 : side == BorderSide.North ? d - 1 : i;
 
-                float score = EvaluateAnchorPenalty(gx, gz, normHeight, stepField, waterMask, settings, w, d);
+                int inX = side == BorderSide.West ? Math.Min(w - 1, 2) : (side == BorderSide.East ? Math.Max(0, w - 3) : gx);
+                int inZ = side == BorderSide.South ? Math.Min(d - 1, 2) : (side == BorderSide.North ? Math.Max(0, d - 3) : gz);
+
+                float score = 0.55f * EvaluateAnchorPenalty(gx, gz, normHeight, macroStep, localMaxGrad, waterMask, settings, w, d) +
+                              0.45f * EvaluateAnchorPenalty(inX, inZ, normHeight, macroStep, localMaxGrad, waterMask, settings, w, d);
                 score += PerlinNoise2D.Hash01(settings.Seed, gx, gz, salt) * 0.45f;
 
                 if (score < bestScore)
@@ -554,13 +839,14 @@ namespace TSTerrainGenerator.Core
 
         private static GridPoint PickCentralHub(
             float[,] normHeight,
-            float[,] stepField,
+            float[,] macroStep,
+            float[,] localMaxGrad,
             bool[,] waterMask,
             TerrainGenSettings settings,
             int w,
             int d)
         {
-            return PickRegionValleyPoint(0.32f, 0.68f, 0.32f, 0.68f, normHeight, stepField, waterMask, settings, w, d);
+            return PickRegionValleyPoint(0.30f, 0.70f, 0.30f, 0.70f, normHeight, macroStep, localMaxGrad, waterMask, settings, w, d);
         }
 
         private static GridPoint PickRegionValleyPoint(
@@ -569,7 +855,8 @@ namespace TSTerrainGenerator.Core
             float minZFrac,
             float maxZFrac,
             float[,] normHeight,
-            float[,] stepField,
+            float[,] macroStep,
+            float[,] localMaxGrad,
             bool[,] waterMask,
             TerrainGenSettings settings,
             int w,
@@ -583,9 +870,7 @@ namespace TSTerrainGenerator.Core
             float cx = (x0 + x1) * 0.5f;
             float cz = (z0 + z1) * 0.5f;
             float maxDist = Math.Max(1f, (float)Math.Sqrt((x1 - x0) * (x1 - x0) + (z1 - z0) * (z1 - z0)));
-
-            // Stride > 1 on huge grids for instant hub/waypoint search
-            int stride = Math.Max(1, Math.Min(x1 - x0, z1 - z0) / 16);
+            int stride = Math.Max(1, Math.Min(x1 - x0, z1 - z0) / 18);
 
             float bestScore = float.MaxValue;
             GridPoint best = new GridPoint((x0 + x1) / 2, (z0 + z1) / 2);
@@ -595,7 +880,7 @@ namespace TSTerrainGenerator.Core
                 for (int gx = x0; gx <= x1; gx += stride)
                 {
                     float distNorm = (float)Math.Sqrt((gx - cx) * (gx - cx) + (gz - cz) * (gz - cz)) / maxDist;
-                    float score = EvaluateAnchorPenalty(gx, gz, normHeight, stepField, waterMask, settings, w, d) + distNorm * 0.65f;
+                    float score = EvaluateAnchorPenalty(gx, gz, normHeight, macroStep, localMaxGrad, waterMask, settings, w, d) + distNorm * 0.70f;
                     if (score < bestScore)
                     {
                         bestScore = score;
@@ -611,22 +896,27 @@ namespace TSTerrainGenerator.Core
             int gx,
             int gz,
             float[,] normHeight,
-            float[,] stepField,
+            float[,] macroStep,
+            float[,] localMaxGrad,
             bool[,] waterMask,
             TerrainGenSettings settings,
             int w,
             int d)
         {
-            float waterPen = waterMask[gx, gz] ? (settings.RoadAllowBridgesOverWater ? 4f : 120f) : 0f;
-            float h = stepField[gx, gz];
-            float hL = stepField[Math.Max(0, gx - 1), gz];
-            float hR = stepField[Math.Min(w - 1, gx + 1), gz];
-            float hD = stepField[gx, Math.Max(0, gz - 1)];
-            float hU = stepField[gx, Math.Min(d - 1, gz + 1)];
-            float localSlope = Math.Abs(hR - hL) * 0.5f + Math.Abs(hU - hD) * 0.5f;
+            _ = macroStep;
+            float waterPen = waterMask[gx, gz] ? (settings.RoadAllowBridgesOverWater ? 8f : 240f) : 0f;
+            for (int dir = 0; dir < 4; dir++)
+            {
+                int nx = gx + OrthoDx[dir];
+                int nz = gz + OrthoDz[dir];
+                if ((uint)nx < (uint)w && (uint)nz < (uint)d && waterMask[nx, nz])
+                    waterPen += settings.RoadAllowBridgesOverWater ? 1.5f : 12f;
+            }
 
-            float slopeWeight = PerlinNoise2D.Clamp01(settings.RoadSlopeAvoidance);
-            return waterPen + normHeight[gx, gz] * (slopeWeight * 3.5f) + localSlope * (slopeWeight * 4.0f);
+            float slopeWeight = 0.25f + PerlinNoise2D.Clamp01(settings.RoadSlopeAvoidance) * 0.75f;
+            float grad = localMaxGrad[gx, gz];
+            float cliffPen = grad > 1.2f ? (grad - 1.2f) * (grad - 1.2f) * 18f : 0f;
+            return waterPen + normHeight[gx, gz] * (slopeWeight * 4.5f) + grad * (slopeWeight * 5.0f) + cliffPen * slopeWeight;
         }
 
         private static void ExpandCenterlineToWidth(
@@ -651,7 +941,6 @@ namespace TSTerrainGenerator.Core
                     }
                     else if (width == 2)
                     {
-                        // 2x2 brush stamp gives clean uniform 2-cell width on straights and corners
                         int maxX = Math.Min(w - 1, gx + 1);
                         int maxZ = Math.Min(d - 1, gz + 1);
                         for (int nz = gz; nz <= maxZ; nz++)
@@ -660,7 +949,6 @@ namespace TSTerrainGenerator.Core
                     }
                     else
                     {
-                        // width == 3: 3x3 brush stamp gives uniform 3-cell width (6 world units)
                         int minX = Math.Max(0, gx - 1);
                         int maxX = Math.Min(w - 1, gx + 1);
                         int minZ = Math.Max(0, gz - 1);
@@ -680,192 +968,984 @@ namespace TSTerrainGenerator.Core
             int w,
             int d)
         {
-            // Collect road cells into a flat list for fast iterative profile smoothing
+            var origStep = (float[,])net.FinalStepFloat.Clone();
             var roadCells = new List<GridPoint>(net.RoadCellCount);
-            var roadStep = new float[w, d];
+            var inwardDist = new float[w, d];
+            var heap = new MinHeap(Math.Min(4096, w * d));
+            bool hasNonRoad = false;
+
+            // 1. Compute inward distance from lateral road boundaries (ignoring map outer border so border-touching roads stay centered)
+            for (int gz = 0; gz < d; gz++)
+            {
+                for (int gx = 0; gx < w; gx++)
+                {
+                    if (net.IsRoad[gx, gz])
+                    {
+                        roadCells.Add(new GridPoint(gx, gz));
+                        inwardDist[gx, gz] = 999f;
+                    }
+                    else
+                    {
+                        hasNonRoad = true;
+                        inwardDist[gx, gz] = 0f;
+                        heap.Push(gz * w + gx, 0f);
+                    }
+                }
+            }
+
+            if (roadCells.Count == 0)
+                return;
+
+            if (hasNonRoad)
+            {
+                while (heap.Count > 0)
+                {
+                    int cur = heap.Pop(out float curDist);
+                    int cx = cur % w;
+                    int cz = cur / w;
+                    if (curDist > inwardDist[cx, cz] + 1e-4f)
+                        continue;
+
+                    for (int dir = 0; dir < 8; dir++)
+                    {
+                        int nx = cx + Dir8Dx[dir];
+                        int nz = cz + Dir8Dz[dir];
+                        if ((uint)nx >= (uint)w || (uint)nz >= (uint)d)
+                            continue;
+                        if (!net.IsRoad[nx, nz])
+                            continue;
+
+                        float nextDist = curDist + Dir8StepLen[dir];
+                        if (nextDist + 1e-4f < inwardDist[nx, nz])
+                        {
+                            inwardDist[nx, nz] = nextDist;
+                            heap.Push(nz * w + nx, nextDist);
+                        }
+                    }
+                }
+            }
+            else
+            {
+                for (int i = 0; i < roadCells.Count; i++)
+                    inwardDist[roadCells[i].X, roadCells[i].Z] = 1f;
+            }
+
+            // 2. Extract topology-preserving 1-cell medial spine of IsRoad via inward-distance-ordered Rosenfeld (8,4) thinning
+            var spineMask = new bool[w, d];
+            for (int i = 0; i < roadCells.Count; i++)
+                spineMask[roadCells[i].X, roadCells[i].Z] = true;
+
+            var sortedByInward = new GridPoint[roadCells.Count];
+            var keys = new float[roadCells.Count];
+            for (int i = 0; i < roadCells.Count; i++)
+            {
+                var p = roadCells[i];
+                sortedByInward[i] = p;
+                // Deterministic tie-breaker keeps peeling symmetric
+                keys[i] = inwardDist[p.X, p.Z] + ((p.X * 73856093 ^ p.Z * 19349663) & 0xFFFF) * 1e-7f;
+            }
+            Array.Sort(keys, sortedByInward);
+
+            bool peeledAny = true;
+            int maxPeelPasses = 24;
+            while (peeledAny && maxPeelPasses-- > 0)
+            {
+                peeledAny = false;
+                for (int i = 0; i < sortedByInward.Length; i++)
+                {
+                    int gx = sortedByInward[i].X;
+                    int gz = sortedByInward[i].Z;
+                    if (!spineMask[gx, gz])
+                        continue;
+
+                    if (IsSimpleSpinePoint84(spineMask, gx, gz, w, d))
+                    {
+                        spineMask[gx, gz] = false;
+                        peeledAny = true;
+                    }
+                }
+            }
+
+            // Prune short brush-rasterization side-spurs while preserving real forks, crossroads, and endpoints
+            TrimShortSpineSpurs(spineMask, inwardDist, w, d);
+
+            // Collect indexed spine nodes
+            var spineNodes = new List<GridPoint>(Math.Max(16, roadCells.Count / 2));
+            var spineIndexGrid = new int[w, d];
+            for (int gz = 0; gz < d; gz++)
+                for (int gx = 0; gx < w; gx++)
+                    spineIndexGrid[gx, gz] = -1;
 
             for (int gz = 0; gz < d; gz++)
             {
                 for (int gx = 0; gx < w; gx++)
                 {
-                    if (!net.IsRoad[gx, gz])
+                    if (!spineMask[gx, gz])
                         continue;
-
-                    roadCells.Add(new GridPoint(gx, gz));
-                    float s = net.FinalStepFloat[gx, gz];
-
-                    // Bridges/causeways crossing global, procedural, or painted water rise cleanly at least 1 slab above water surface
-                    if (waterMask[gx, gz])
-                    {
-                        float waterSurface = settings.EnableWaterLevel
-                            ? Math.Max(s, settings.WaterLevelStep)
-                            : s;
-                        s = waterSurface + 1f;
-                    }
-
-                    roadStep[gx, gz] = s;
+                    spineIndexGrid[gx, gz] = spineNodes.Count;
+                    spineNodes.Add(new GridPoint(gx, gz));
                 }
             }
 
-            // Smooth elevation profile longitudinally & laterally along connected road cells
-            if (settings.RoadSmoothProfile && roadCells.Count > 1)
+            if (spineNodes.Count == 0)
             {
-                var nextRoadStep = new float[w, d];
-                const int SmoothIterations = 6;
+                GridPoint fallback = sortedByInward[sortedByInward.Length - 1];
+                spineMask[fallback.X, fallback.Z] = true;
+                spineIndexGrid[fallback.X, fallback.Z] = 0;
+                spineNodes.Add(fallback);
+            }
 
-                for (int iter = 0; iter < SmoothIterations; iter++)
+            int spineCount = spineNodes.Count;
+
+            // Build compact adjacency list (<= 8 neighbors per spine node) & fair 2D spine coordinates (sx, sz)
+            var adjCounts = new int[spineCount];
+            var adjList = new int[spineCount * 8];
+            var sx = new float[spineCount];
+            var sz = new float[spineCount];
+
+            for (int s = 0; s < spineCount; s++)
+            {
+                int cx = spineNodes[s].X;
+                int cz = spineNodes[s].Z;
+                sx[s] = cx;
+                sz[s] = cz;
+
+                int cnt = 0;
+                for (int dir = 0; dir < 8; dir++)
                 {
-                    for (int i = 0; i < roadCells.Count; i++)
-                    {
-                        int gx = roadCells[i].X;
-                        int gz = roadCells[i].Z;
-                        float sum = roadStep[gx, gz] * 2.0f;
-                        float weight = 2.0f;
+                    int nx = cx + Dir8Dx[dir];
+                    int nz = cz + Dir8Dz[dir];
+                    if ((uint)nx >= (uint)w || (uint)nz >= (uint)d)
+                        continue;
+                    int nbIdx = spineIndexGrid[nx, nz];
+                    if (nbIdx < 0)
+                        continue;
 
+                    // Skip redundant diagonal edge if a shared orthogonal spine bridge already connects s and nbIdx
+                    if (dir >= 4 && (spineMask[nx, cz] || spineMask[cx, nz]))
+                        continue;
+
+                    adjList[s * 8 + cnt++] = nbIdx;
+                }
+                adjCounts[s] = cnt;
+            }
+
+            // Fair degree-2 spine coordinates into a smooth floating-point 2D curve so cross-sections are orthogonal at any angle
+            if (spineCount >= 3)
+            {
+                var nextSx = new float[spineCount];
+                var nextSz = new float[spineCount];
+                for (int iter = 0; iter < 4; iter++)
+                {
+                    for (int s = 0; s < spineCount; s++)
+                    {
+                        if (adjCounts[s] == 2)
+                        {
+                            int n0 = adjList[s * 8];
+                            int n1 = adjList[s * 8 + 1];
+                            nextSx[s] = 0.50f * sx[s] + 0.25f * (sx[n0] + sx[n1]);
+                            nextSz[s] = 0.50f * sz[s] + 0.25f * (sz[n0] + sz[n1]);
+                        }
+                        else
+                        {
+                            nextSx[s] = sx[s];
+                            nextSz[s] = sz[s];
+                        }
+                    }
+                    Array.Copy(nextSx, sx, spineCount);
+                    Array.Copy(nextSz, sz, spineCount);
+                }
+            }
+
+            // 3. Voronoi mapping inside IsRoad: assign every road cell to its nearest spine node
+            var nearestSpine = new int[w, d];
+            var distToSpine = new float[w, d];
+            for (int gz = 0; gz < d; gz++)
+            {
+                for (int gx = 0; gx < w; gx++)
+                {
+                    nearestSpine[gx, gz] = -1;
+                    distToSpine[gx, gz] = 999f;
+                }
+            }
+
+            heap.Clear();
+            for (int s = 0; s < spineCount; s++)
+            {
+                int gx = spineNodes[s].X;
+                int gz = spineNodes[s].Z;
+                nearestSpine[gx, gz] = s;
+                distToSpine[gx, gz] = 0f;
+                heap.Push(gz * w + gx, 0f);
+            }
+
+            while (heap.Count > 0)
+            {
+                int cur = heap.Pop(out float curDist);
+                int cx = cur % w;
+                int cz = cur / w;
+                if (curDist > distToSpine[cx, cz] + 1e-4f)
+                    continue;
+
+                int owner = nearestSpine[cx, cz];
+                for (int dir = 0; dir < 8; dir++)
+                {
+                    int nx = cx + Dir8Dx[dir];
+                    int nz = cz + Dir8Dz[dir];
+                    if ((uint)nx >= (uint)w || (uint)nz >= (uint)d)
+                        continue;
+                    if (!net.IsRoad[nx, nz])
+                        continue;
+
+                    float nextDist = curDist + Dir8StepLen[dir];
+                    if (nextDist + 1e-4f < distToSpine[nx, nz])
+                    {
+                        distToSpine[nx, nz] = nextDist;
+                        nearestSpine[nx, nz] = owner;
+                        heap.Push(nz * w + nx, nextDist);
+                    }
+                }
+            }
+
+            // 4. Sample cross-sectional terrain average onto each spine node & detect bridge clearance over water
+            var sliceSum = new float[spineCount];
+            var sliceCount = new int[spineCount];
+            var minBridgeZ = new float[spineCount];
+            for (int s = 0; s < spineCount; s++)
+                minBridgeZ[s] = -999f;
+
+            for (int i = 0; i < roadCells.Count; i++)
+            {
+                int gx = roadCells[i].X;
+                int gz = roadCells[i].Z;
+                int s = nearestSpine[gx, gz];
+                if (s < 0)
+                    continue;
+
+                float cellOrig = origStep[gx, gz];
+                if (waterMask[gx, gz])
+                {
+                    float waterSurf = settings.EnableWaterLevel
+                        ? Math.Max(cellOrig, settings.WaterLevelStep)
+                        : cellOrig;
+                    float reqBridge = waterSurf + 1.0f;
+                    if (reqBridge > minBridgeZ[s])
+                        minBridgeZ[s] = reqBridge;
+                    cellOrig = Math.Max(cellOrig, reqBridge);
+                }
+
+                sliceSum[s] += cellOrig;
+                sliceCount[s]++;
+            }
+
+            var rawSpineZ = new float[spineCount];
+            var spineZ = new float[spineCount];
+            for (int s = 0; s < spineCount; s++)
+            {
+                int gx = spineNodes[s].X;
+                int gz = spineNodes[s].Z;
+                float avg = sliceCount[s] > 0 ? (sliceSum[s] / sliceCount[s]) : origStep[gx, gz];
+                if (minBridgeZ[s] > -100f)
+                    avg = Math.Max(avg, minBridgeZ[s]);
+                rawSpineZ[s] = avg;
+                spineZ[s] = avg;
+            }
+
+            // 5. Longitudinal Cut & Embankment Filter on Spine:
+            //    - Cuts through hill crests (spineZ < origStep)
+            //    - Raises embankments across dips/hollows between hills (spineZ > origStep)
+            //    - Preserves broad macro-topography (natural uphill climbs and downhill descents)
+            if (spineCount > 1)
+            {
+                int smoothIters = settings.RoadSmoothProfile ? 52 : 10;
+                var nextZ = new float[spineCount];
+
+                for (int iter = 0; iter < smoothIters; iter++)
+                {
+                    for (int s = 0; s < spineCount; s++)
+                    {
+                        int cnt = adjCounts[s];
+                        if (cnt == 0)
+                        {
+                            nextZ[s] = spineZ[s];
+                            continue;
+                        }
+
+                        // Soft macro-tether at endpoints keeps overall hillside climbs/descents anchored without pinning sharp bumps
+                        float selfW = cnt == 1 ? 2.4f : 2.0f;
+                        float sum = spineZ[s] * selfW;
+                        float wt = selfW;
+
+                        for (int k = 0; k < cnt; k++)
+                        {
+                            int nb = adjList[s * 8 + k];
+                            float dx = sx[nb] - sx[s];
+                            float dz = sz[nb] - sz[s];
+                            float invLen = 1.0f / Math.Max(0.75f, (float)Math.Sqrt(dx * dx + dz * dz));
+                            sum += spineZ[nb] * invLen;
+                            wt += invLen;
+                        }
+
+                        float val = sum / wt;
+                        if (cnt == 1)
+                            val = val * 0.94f + rawSpineZ[s] * 0.06f;
+
+                        if (minBridgeZ[s] > -100f && val < minBridgeZ[s])
+                            val = minBridgeZ[s];
+
+                        nextZ[s] = val;
+                    }
+
+                    Array.Copy(nextZ, spineZ, spineCount);
+                }
+
+                // Symmetric Mass-Balanced Max-Grade Relaxation:
+                // Prevents steep staircases on abrupt escarpments by cutting deeper at the cliff top
+                // and building an approach ramp embankment at the cliff bottom, while leaving gentle natural slopes untouched.
+                if (settings.RoadSmoothProfile)
+                {
+                    float maxGradePerCell;
+                    switch (settings.RoadType)
+                    {
+                        case RoadType.IntercityHighway:
+                            maxGradePerCell = 0.27f;
+                            break;
+                        case RoadType.Trail:
+                            maxGradePerCell = 0.40f;
+                            break;
+                        case RoadType.CountryRoad:
+                        default:
+                            maxGradePerCell = 0.33f;
+                            break;
+                    }
+
+                    for (int pass = 0; pass < 28; pass++)
+                    {
+                        bool forward = (pass & 1) == 0;
+                        for (int idx = 0; idx < spineCount; idx++)
+                        {
+                            int s = forward ? idx : (spineCount - 1 - idx);
+                            int cnt = adjCounts[s];
+                            for (int k = 0; k < cnt; k++)
+                            {
+                                int nb = adjList[s * 8 + k];
+                                if (nb <= s)
+                                    continue;
+
+                                float dx = sx[nb] - sx[s];
+                                float dz = sz[nb] - sz[s];
+                                float segLen = Math.Max(0.85f, (float)Math.Sqrt(dx * dx + dz * dz));
+                                float maxDelta = maxGradePerCell * segLen;
+                                float diff = spineZ[nb] - spineZ[s];
+
+                                if (Math.Abs(diff) > maxDelta)
+                                {
+                                    float excess = Math.Abs(diff) - maxDelta;
+                                    float sign = diff > 0f ? 1f : -1f;
+                                    spineZ[s] += sign * excess * 0.5f;
+                                    spineZ[nb] -= sign * excess * 0.5f;
+
+                                    if (minBridgeZ[s] > -100f && spineZ[s] < minBridgeZ[s])
+                                        spineZ[s] = minBridgeZ[s];
+                                    if (minBridgeZ[nb] > -100f && spineZ[nb] < minBridgeZ[nb])
+                                        spineZ[nb] = minBridgeZ[nb];
+                                }
+                            }
+                        }
+                    }
+
+                    // Final micro-polish pass (3 iterations) so slope-clamped transitions curve smoothly
+                    for (int iter = 0; iter < 3; iter++)
+                    {
+                        for (int s = 0; s < spineCount; s++)
+                        {
+                            int cnt = adjCounts[s];
+                            if (cnt < 2)
+                            {
+                                nextZ[s] = spineZ[s];
+                                continue;
+                            }
+                            float sum = spineZ[s] * 3.0f;
+                            float wt = 3.0f;
+                            for (int k = 0; k < cnt; k++)
+                            {
+                                sum += spineZ[adjList[s * 8 + k]];
+                                wt += 1.0f;
+                            }
+                            float val = sum / wt;
+                            if (minBridgeZ[s] > -100f && val < minBridgeZ[s])
+                                val = minBridgeZ[s];
+                            nextZ[s] = val;
+                        }
+                        Array.Copy(nextZ, spineZ, spineCount);
+                    }
+                }
+            }
+
+            // Apply explicit RoadElevationOffsetSteps (-4..+4) while keeping bridges safely above water
+            float maxAllowedStep = Math.Min(36f, Math.Max(settings.MaxElevationSteps, 0) + Math.Max(0, settings.RoadElevationOffsetSteps) + 2f);
+            for (int s = 0; s < spineCount; s++)
+            {
+                float elevated = spineZ[s] + settings.RoadElevationOffsetSteps;
+                if (minBridgeZ[s] > -100f && elevated < minBridgeZ[s])
+                    elevated = minBridgeZ[s];
+                spineZ[s] = PerlinNoise2D.Clamp(elevated, 0f, maxAllowedStep);
+            }
+
+            // 6. Project every road cell perpendicularly onto the smoothed spine polyline segments -> 100% flat cross-sections!
+            for (int i = 0; i < roadCells.Count; i++)
+            {
+                int gx = roadCells[i].X;
+                int gz = roadCells[i].Z;
+                int s0 = nearestSpine[gx, gz];
+
+                float resolvedZ = EvaluateProjectedSpineHeight(
+                    gx,
+                    gz,
+                    s0,
+                    sx,
+                    sz,
+                    spineZ,
+                    adjCounts,
+                    adjList);
+
+                if (waterMask[gx, gz])
+                {
+                    float waterSurf = settings.EnableWaterLevel
+                        ? Math.Max(origStep[gx, gz], settings.WaterLevelStep)
+                        : origStep[gx, gz];
+                    resolvedZ = Math.Max(resolvedZ, waterSurf + 1.0f);
+                }
+
+                resolvedZ = PerlinNoise2D.Clamp(resolvedZ, 0f, maxAllowedStep);
+                net.FinalStepFloat[gx, gz] = resolvedZ;
+                net.RoadDistance[gx, gz] = 0f;
+
+                float orig = origStep[gx, gz];
+                float cut = Math.Max(0f, orig - resolvedZ);
+                float fill = Math.Max(0f, resolvedZ - orig);
+                net.RoadCutDepth[gx, gz] = cut;
+                net.RoadFillHeight[gx, gz] = fill;
+                net.NearbyRoadCut[gx, gz] = cut;
+                net.NearbyRoadFill[gx, gz] = fill;
+            }
+
+            // 7. Outward 8-way Chamfer Distance Field & Adaptive Lateral Cut / Embankment Slopes
+            const float MaxLateralSearch = 11.5f;
+            var refRoadZ = new float[w, d];
+            var orderedSlopeCells = new List<GridPoint>(Math.Min(w * d, roadCells.Count * 6));
+            heap.Clear();
+
+            for (int i = 0; i < roadCells.Count; i++)
+            {
+                int gx = roadCells[i].X;
+                int gz = roadCells[i].Z;
+                refRoadZ[gx, gz] = net.FinalStepFloat[gx, gz];
+                heap.Push(gz * w + gx, 0f);
+            }
+
+            while (heap.Count > 0)
+            {
+                int cur = heap.Pop(out float curDist);
+                int cx = cur % w;
+                int cz = cur / w;
+                if (curDist > net.RoadDistance[cx, cz] + 1e-4f)
+                    continue;
+
+                if (curDist > 0f)
+                    orderedSlopeCells.Add(new GridPoint(cx, cz));
+
+                if (curDist >= MaxLateralSearch)
+                    continue;
+
+                for (int dir = 0; dir < 8; dir++)
+                {
+                    int nx = cx + Dir8Dx[dir];
+                    int nz = cz + Dir8Dz[dir];
+                    if ((uint)nx >= (uint)w || (uint)nz >= (uint)d)
+                        continue;
+
+                    float nextDist = curDist + Dir8StepLen[dir];
+                    if (nextDist + 1e-4f < net.RoadDistance[nx, nz] && nextDist <= MaxLateralSearch)
+                    {
+                        net.RoadDistance[nx, nz] = nextDist;
+                        refRoadZ[nx, nz] = refRoadZ[cx, cz];
+                        net.NearbyRoadCut[nx, nz] = net.NearbyRoadCut[cx, cz];
+                        net.NearbyRoadFill[nx, nz] = net.NearbyRoadFill[cx, cz];
+                        heap.Push(nz * w + nx, nextDist);
+                    }
+                }
+            }
+
+            // Smoothly average refRoadZ, NearbyRoadCut & NearbyRoadFill outward across neighbors for seamless slope fans on bends
+            for (int i = 0; i < orderedSlopeCells.Count; i++)
+            {
+                int gx = orderedSlopeCells[i].X;
+                int gz = orderedSlopeCells[i].Z;
+                float myDist = net.RoadDistance[gx, gz];
+
+                float sumZ = 0f, sumCut = 0f, sumFill = 0f, wt = 0f;
+                for (int dir = 0; dir < 8; dir++)
+                {
+                    int nx = gx + Dir8Dx[dir];
+                    int nz = gz + Dir8Dz[dir];
+                    if ((uint)nx >= (uint)w || (uint)nz >= (uint)d)
+                        continue;
+                    float nd = net.RoadDistance[nx, nz];
+                    if (nd < myDist - 0.15f)
+                    {
+                        float kw = dir < 4 ? 1.0f : 0.7f;
+                        sumZ += refRoadZ[nx, nz] * kw;
+                        sumCut += net.NearbyRoadCut[nx, nz] * kw;
+                        sumFill += net.NearbyRoadFill[nx, nz] * kw;
+                        wt += kw;
+                    }
+                }
+
+                if (wt > 1e-5f)
+                {
+                    refRoadZ[gx, gz] = sumZ / wt;
+                    net.NearbyRoadCut[gx, gz] = sumCut / wt;
+                    net.NearbyRoadFill[gx, gz] = sumFill / wt;
+                }
+            }
+
+            int shoulderSetting = Math.Clamp(settings.RoadShoulderBlendCells, 0, 5);
+            if (shoulderSetting <= 0)
+            {
+                // Sharp retaining cut/wall mode: mark immediate 1-cell verge for obstacle clearing & retaining masonry
+                for (int i = 0; i < orderedSlopeCells.Count; i++)
+                {
+                    int gx = orderedSlopeCells[i].X;
+                    int gz = orderedSlopeCells[i].Z;
+                    if (net.RoadDistance[gx, gz] <= 1.15f && !waterMask[gx, gz])
+                        net.IsRoadShoulder[gx, gz] = true;
+                }
+                return;
+            }
+
+            float slopeWidthFactor = 0.90f + shoulderSetting * 0.34f; // 1.24 .. 2.60 cells per slab of cut/fill
+            float maxSlopeRate = shoulderSetting >= 3 ? 0.76f : (shoulderSetting == 2 ? 0.92f : 1.20f);
+
+            for (int i = 0; i < orderedSlopeCells.Count; i++)
+            {
+                int gx = orderedSlopeCells[i].X;
+                int gz = orderedSlopeCells[i].Z;
+                if (waterMask[gx, gz])
+                    continue;
+
+                float dist = net.RoadDistance[gx, gz];
+                float orig = origStep[gx, gz];
+                float rZ = refRoadZ[gx, gz];
+                float diff = orig - rZ; // > 0: hill cut (выемка), < 0: valley embankment (насыпь)
+                float absDiff = Math.Abs(diff);
+
+                float effWidth = PerlinNoise2D.Clamp(
+                    Math.Max(shoulderSetting + 0.75f, absDiff * slopeWidthFactor + 0.85f),
+                    1.45f,
+                    10.5f);
+
+                if (dist > effWidth)
+                    continue;
+
+                float graded;
+                if (absDiff < 0.08f)
+                {
+                    graded = orig;
+                }
+                else if (diff > 0f)
+                {
+                    // Hill Cut Slope (откос выемки):
+                    // Narrow drainage verge at dist ~ 1.0, then smooth concave-to-S-curve slope rising into the hillside
+                    float u = PerlinNoise2D.Clamp01(dist / effWidth);
+                    float sCurve = u * u * (3f - 2f * u);
+                    float concave = (float)Math.Pow(u, 1.28f);
+                    float t = 0.55f * sCurve + 0.45f * concave;
+                    graded = rZ + diff * t;
+
+                    // Enforce maximum cut-face steepness near the roadbed so deep cuts open into broad mountain passes
+                    float capRise = rZ + dist * maxSlopeRate;
+                    if (u < 0.72f)
+                    {
+                        float capW = 1f - PerlinNoise2D.SmoothStep(0.32f, 0.72f, u);
+                        float capped = Math.Min(graded, capRise);
+                        graded += (capped - graded) * capW;
+                    }
+                    graded = Math.Min(orig, Math.Max(rZ, graded));
+                }
+                else
+                {
+                    // Valley Embankment Slope (откос насыпи):
+                    // Smoothly flares outward and downward from the raised roadbed crest to the valley floor
+                    float u = PerlinNoise2D.Clamp01(dist / effWidth);
+                    float sCurve = u * u * (3f - 2f * u);
+                    graded = rZ + diff * sCurve; // diff < 0 -> steps smoothly down toward orig
+
+                    float capDrop = rZ - dist * maxSlopeRate;
+                    if (u < 0.72f)
+                    {
+                        float capW = 1f - PerlinNoise2D.SmoothStep(0.32f, 0.72f, u);
+                        float capped = Math.Max(graded, capDrop);
+                        graded += (capped - graded) * capW;
+                    }
+                    graded = Math.Max(orig, Math.Min(rZ, graded));
+                }
+
+                // Never pull a dry shoreline bank below an immediately adjacent water cell
+                for (int dir = 0; dir < 4; dir++)
+                {
+                    int nx = gx + OrthoDx[dir];
+                    int nz = gz + OrthoDz[dir];
+                    if ((uint)nx < (uint)w && (uint)nz < (uint)d && waterMask[nx, nz])
+                    {
+                        if (graded < origStep[nx, nz])
+                            graded = origStep[nx, nz];
+                    }
+                }
+
+                graded = PerlinNoise2D.Clamp(graded, 0f, maxAllowedStep);
+                net.FinalStepFloat[gx, gz] = graded;
+
+                if (dist <= Math.Max(1.45f, shoulderSetting + 0.35f) || Math.Abs(graded - orig) >= 0.16f)
+                    net.IsRoadShoulder[gx, gz] = true;
+            }
+
+            // Gentle 1-pass lateral smoothing across graded cut/embankment slopes so diagonal contours blend organically
+            var smoothedSlope = (float[,])net.FinalStepFloat.Clone();
+            for (int i = 0; i < orderedSlopeCells.Count; i++)
+            {
+                int gx = orderedSlopeCells[i].X;
+                int gz = orderedSlopeCells[i].Z;
+                if (!net.IsRoadShoulder[gx, gz] || waterMask[gx, gz])
+                    continue;
+                if (net.RoadDistance[gx, gz] <= 1.05f)
+                    continue;
+
+                float sum = net.FinalStepFloat[gx, gz] * 2.6f;
+                float wt = 2.6f;
+                for (int dir = 0; dir < 8; dir++)
+                {
+                    int nx = gx + Dir8Dx[dir];
+                    int nz = czSafe(gz + Dir8Dz[dir], d);
+                    if ((uint)nx >= (uint)w || (uint)(gz + Dir8Dz[dir]) >= (uint)d)
+                        continue;
+                    if (waterMask[nx, nz])
+                        continue;
+                    float kw = dir < 4 ? 1.0f : 0.65f;
+                    sum += net.FinalStepFloat[nx, nz] * kw;
+                    wt += kw;
+                }
+                smoothedSlope[gx, gz] = sum / wt;
+            }
+
+            for (int i = 0; i < orderedSlopeCells.Count; i++)
+            {
+                int gx = orderedSlopeCells[i].X;
+                int gz = orderedSlopeCells[i].Z;
+                if (waterMask[gx, gz])
+                    continue;
+
+                if (net.IsRoadShoulder[gx, gz] && net.RoadDistance[gx, gz] > 1.05f)
+                {
+                    float val = smoothedSlope[gx, gz];
+                    for (int dir = 0; dir < 4; dir++)
+                    {
+                        int nx = gx + OrthoDx[dir];
+                        int nz = gz + OrthoDz[dir];
+                        if ((uint)nx < (uint)w && (uint)nz < (uint)d && waterMask[nx, nz] && val < origStep[nx, nz])
+                            val = origStep[nx, nz];
+                    }
+                    net.FinalStepFloat[gx, gz] = val;
+                }
+
+                float finalH = net.FinalStepFloat[gx, gz];
+                float orig = origStep[gx, gz];
+                net.RoadCutDepth[gx, gz] = Math.Max(0f, orig - finalH);
+                net.RoadFillHeight[gx, gz] = Math.Max(0f, finalH - orig);
+            }
+        }
+
+        private static int czSafe(int val, int d) => val < 0 ? 0 : (val >= d ? d - 1 : val);
+
+        private static float EvaluateProjectedSpineHeight(
+            int gx,
+            int gz,
+            int s0,
+            float[] sx,
+            float[] sz,
+            float[] spineZ,
+            int[] adjCounts,
+            int[] adjList)
+        {
+            if (s0 < 0)
+                return 0f;
+
+            int cnt0 = adjCounts[s0];
+            if (cnt0 == 0)
+                return spineZ[s0];
+
+            float bestDistSq = float.MaxValue;
+            float bestZ = spineZ[s0];
+
+            // Check segments attached to s0 and 1-hop neighbors of s0 (~2..6 segments total)
+            for (int k = 0; k < cnt0; k++)
+            {
+                int s1 = adjList[s0 * 8 + k];
+                ProjectOntoSegment(gx, gz, s0, s1, sx, sz, spineZ, ref bestDistSq, ref bestZ);
+
+                int cnt1 = adjCounts[s1];
+                for (int m = 0; m < cnt1; m++)
+                {
+                    int s2 = adjList[s1 * 8 + m];
+                    if (s2 != s0)
+                        ProjectOntoSegment(gx, gz, s1, s2, sx, sz, spineZ, ref bestDistSq, ref bestZ);
+                }
+            }
+
+            return bestZ;
+        }
+
+        private static void ProjectOntoSegment(
+            int gx,
+            int gz,
+            int u,
+            int v,
+            float[] sx,
+            float[] sz,
+            float[] spineZ,
+            ref float bestDistSq,
+            ref float bestZ)
+        {
+            float ux = sx[u];
+            float uz = sz[u];
+            float dx = sx[v] - ux;
+            float dz = sz[v] - uz;
+            float lenSq = dx * dx + dz * dz;
+
+            float t = lenSq > 1e-5f
+                ? PerlinNoise2D.Clamp01(((gx - ux) * dx + (gz - uz) * dz) / lenSq)
+                : 0f;
+
+            float px = ux + t * dx;
+            float pz = uz + t * dz;
+            float ex = gx - px;
+            float ez = gz - pz;
+            float distSq = ex * ex + ez * ez;
+
+            if (distSq < bestDistSq)
+            {
+                bestDistSq = distSq;
+                bestZ = spineZ[u] + t * (spineZ[v] - spineZ[u]);
+            }
+        }
+
+        /// <summary>
+        /// Exact Rosenfeld (8,4) digital-topology simple-point test:
+        /// Returns true iff removing (gx, gz) preserves 8-connectivity of spineMask, preserves all endpoints (count >= 2),
+        /// and never creates a 4-hole in !spineMask.
+        /// </summary>
+        private static bool IsSimpleSpinePoint84(bool[,] spineMask, int gx, int gz, int w, int d)
+        {
+            Span<bool> nb = stackalloc bool[8];
+            int fgCount = 0;
+            bool has4Background = false;
+
+            for (int k = 0; k < 8; k++)
+            {
+                int nx = gx + Ring8Dx[k];
+                int nz = gz + Ring8Dz[k];
+                bool on = (uint)nx < (uint)w && (uint)nz < (uint)d && spineMask[nx, nz];
+                nb[k] = on;
+                if (on)
+                    fgCount++;
+                else if ((k & 1) == 0) // N0, N2, N4, N6 are the 4 orthogonal neighbors
+                    has4Background = true;
+            }
+
+            // Keep isolated points & endpoints (fgCount <= 1), and never punch holes in interior points (!has4Background)
+            if (fgCount < 2 || !has4Background)
+                return false;
+
+            // Check that all foreground neighbors in 3x3 \ {p} form a single 8-connected component
+            int first = -1;
+            for (int k = 0; k < 8; k++)
+            {
+                if (nb[k])
+                {
+                    first = k;
+                    break;
+                }
+            }
+
+            Span<bool> visited = stackalloc bool[8];
+            Span<int> stack = stackalloc int[8];
+            visited[first] = true;
+            stack[0] = first;
+            int sp = 1;
+            int reached = 0;
+
+            while (sp > 0)
+            {
+                int u = stack[--sp];
+                reached++;
+                int ux = Ring8Dx[u];
+                int uz = Ring8Dz[u];
+
+                for (int v = 0; v < 8; v++)
+                {
+                    if (!nb[v] || visited[v])
+                        continue;
+                    if (Math.Max(Math.Abs(ux - Ring8Dx[v]), Math.Abs(uz - Ring8Dz[v])) <= 1)
+                    {
+                        visited[v] = true;
+                        stack[sp++] = v;
+                    }
+                }
+            }
+
+            return reached == fgCount;
+        }
+
+        private static void TrimShortSpineSpurs(bool[,] spineMask, float[,] inwardDist, int w, int d)
+        {
+            var branch = new List<GridPoint>(16);
+
+            for (int pass = 0; pass < 3; pass++)
+            {
+                var tips = new List<GridPoint>(32);
+                for (int gz = 0; gz < d; gz++)
+                {
+                    for (int gx = 0; gx < w; gx++)
+                    {
+                        if (!spineMask[gx, gz])
+                            continue;
+                        if (CountSpineNeighbors8(spineMask, gx, gz, w, d) == 1)
+                            tips.Add(new GridPoint(gx, gz));
+                    }
+                }
+
+                bool removedAny = false;
+                for (int t = 0; t < tips.Count; t++)
+                {
+                    GridPoint cur = tips[t];
+                    if (!spineMask[cur.X, cur.Z] || CountSpineNeighbors8(spineMask, cur.X, cur.Z, w, d) != 1)
+                        continue;
+
+                    branch.Clear();
+                    GridPoint prev = new GridPoint(-1, -1);
+                    int junctionDeg = 0;
+                    GridPoint junctionPt = cur;
+
+                    while (branch.Count <= 16)
+                    {
+                        branch.Add(cur);
+                        int deg = 0;
+                        GridPoint next = default;
+
+                        for (int dir = 0; dir < 8; dir++)
+                        {
+                            int nx = cur.X + Dir8Dx[dir];
+                            int nz = cur.Z + Dir8Dz[dir];
+                            if ((uint)nx >= (uint)w || (uint)nz >= (uint)d || !spineMask[nx, nz])
+                                continue;
+                            deg++;
+                            if (nx != prev.X || nz != prev.Z)
+                                next = new GridPoint(nx, nz);
+                        }
+
+                        if (branch.Count > 1 && deg != 2)
+                        {
+                            junctionDeg = deg;
+                            junctionPt = cur;
+                            break;
+                        }
+
+                        if (branch.Count == 1 && deg != 1)
+                            break;
+
+                        prev = cur;
+                        cur = next;
+                        int nextDeg = CountSpineNeighbors8(spineMask, cur.X, cur.Z, w, d);
+                        if (nextDeg >= 3)
+                        {
+                            junctionDeg = nextDeg;
+                            junctionPt = cur;
+                            break;
+                        }
+                        if (nextDeg <= 1)
+                        {
+                            // End-to-end standalone stroke with zero junctions -> never trim!
+                            junctionDeg = 1;
+                            break;
+                        }
+                    }
+
+                    if (junctionDeg >= 3)
+                    {
+                        int maxSpurLen = Math.Max(2, (int)Math.Ceiling(inwardDist[junctionPt.X, junctionPt.Z] + 1.15f));
+                        if (branch.Count <= maxSpurLen)
+                        {
+                            for (int b = 0; b < branch.Count; b++)
+                                spineMask[branch[b].X, branch[b].Z] = false;
+                            removedAny = true;
+                        }
+                    }
+                }
+
+                if (!removedAny)
+                    break;
+            }
+        }
+
+        private static int CountSpineNeighbors8(bool[,] spineMask, int gx, int gz, int w, int d)
+        {
+            int c = 0;
+            for (int dir = 0; dir < 8; dir++)
+            {
+                int nx = gx + Dir8Dx[dir];
+                int nz = gz + Dir8Dz[dir];
+                if ((uint)nx < (uint)w && (uint)nz < (uint)d && spineMask[nx, nz])
+                    c++;
+            }
+            return c;
+        }
+
+        private static float[,] ComputeMacroSmoothedField(float[,] src, int w, int d, int passes)
+        {
+            var cur = (float[,])src.Clone();
+            var next = new float[w, d];
+
+            for (int p = 0; p < passes; p++)
+            {
+                for (int gz = 0; gz < d; gz++)
+                {
+                    for (int gx = 0; gx < w; gx++)
+                    {
+                        float sum = 0f;
+                        float wt = 0f;
                         for (int dz = -1; dz <= 1; dz++)
                         {
                             int nz = gz + dz;
                             if ((uint)nz >= (uint)d) continue;
                             for (int dx = -1; dx <= 1; dx++)
                             {
-                                if (dx == 0 && dz == 0) continue;
                                 int nx = gx + dx;
                                 if ((uint)nx >= (uint)w) continue;
-                                if (!net.IsRoad[nx, nz]) continue;
-
-                                float kw = (dx == 0 || dz == 0) ? 1.0f : 0.65f;
-                                sum += roadStep[nx, nz] * kw;
-                                weight += kw;
+                                float kw = (dx == 0 && dz == 0) ? 4f : ((dx == 0 || dz == 0) ? 2f : 1f);
+                                sum += cur[nx, nz] * kw;
+                                wt += kw;
                             }
                         }
-
-                        nextRoadStep[gx, gz] = sum / weight;
-                    }
-
-                    for (int i = 0; i < roadCells.Count; i++)
-                    {
-                        int gx = roadCells[i].X;
-                        int gz = roadCells[i].Z;
-                        roadStep[gx, gz] = nextRoadStep[gx, gz];
-                    }
-                }
-            }
-
-            // Apply RoadElevationOffsetSteps (-4..+4): negative = cut/выемка, positive = embankment/насыпь
-            float maxAllowedStep = Math.Min(36f, Math.Max(settings.MaxElevationSteps, 0) + Math.Max(0, settings.RoadElevationOffsetSteps));
-            for (int i = 0; i < roadCells.Count; i++)
-            {
-                int gx = roadCells[i].X;
-                int gz = roadCells[i].Z;
-                float elevated = roadStep[gx, gz] + settings.RoadElevationOffsetSteps;
-
-                if (waterMask[gx, gz])
-                {
-                    float waterSurface = settings.EnableWaterLevel
-                        ? Math.Max(net.FinalStepFloat[gx, gz], settings.WaterLevelStep)
-                        : net.FinalStepFloat[gx, gz];
-                    elevated = Math.Max(elevated, waterSurface + 1f);
-                }
-
-                float localMax = Math.Max(maxAllowedStep, elevated);
-                elevated = PerlinNoise2D.Clamp(elevated, 0f, Math.Min(36f, Math.Max(0f, localMax)));
-                roadStep[gx, gz] = elevated;
-                net.FinalStepFloat[gx, gz] = elevated;
-            }
-
-            // Smooth shoulder grading via ring-by-ring BFS outward up to RoadShoulderBlendCells (0..5)
-            int shoulderRadius = Math.Clamp(settings.RoadShoulderBlendCells, 0, 5);
-            if (shoulderRadius <= 0)
-                return;
-
-            var distGrid = new int[w, d];
-            var targetRingStep = new float[w, d];
-            var currentRing = new List<GridPoint>(roadCells.Count);
-            var nextRing = new List<GridPoint>(roadCells.Count);
-
-            for (int gz = 0; gz < d; gz++)
-                for (int gx = 0; gx < w; gx++)
-                    distGrid[gx, gz] = net.IsRoad[gx, gz] ? 0 : -1;
-
-            for (int i = 0; i < roadCells.Count; i++)
-            {
-                int gx = roadCells[i].X;
-                int gz = roadCells[i].Z;
-                targetRingStep[gx, gz] = roadStep[gx, gz];
-                currentRing.Add(roadCells[i]);
-            }
-
-            for (int ring = 1; ring <= shoulderRadius; ring++)
-            {
-                nextRing.Clear();
-                float u = ring / (float)(shoulderRadius + 1);
-                // Smooth falloff that grades banks naturally while keeping road offset strictly distinct at Ring 1
-                float blend = (float)Math.Pow(1f - u, 1.35f) * 0.72f;
-
-                for (int i = 0; i < currentRing.Count; i++)
-                {
-                    int cx = currentRing[i].X;
-                    int cz = currentRing[i].Z;
-
-                    for (int dir = 0; dir < 4; dir++)
-                    {
-                        int nx = cx + OrthoDx[dir];
-                        int nz = cz + OrthoDz[dir];
-                        if ((uint)nx >= (uint)w || (uint)nz >= (uint)d)
-                            continue;
-                        if (distGrid[nx, nz] != -1)
-                            continue;
-
-                        distGrid[nx, nz] = ring;
-                        nextRing.Add(new GridPoint(nx, nz));
+                        next[gx, gz] = sum / wt;
                     }
                 }
 
-                if (nextRing.Count == 0)
-                    break;
-
-                // Compute smooth target road elevation for each cell in this ring by averaging inner-ring neighbors
-                for (int i = 0; i < nextRing.Count; i++)
-                {
-                    int gx = nextRing[i].X;
-                    int gz = nextRing[i].Z;
-
-                    float sum = 0f;
-                    float wt = 0f;
-                    for (int dz = -1; dz <= 1; dz++)
-                    {
-                        int nz = gz + dz;
-                        if ((uint)nz >= (uint)d) continue;
-                        for (int dx = -1; dx <= 1; dx++)
-                        {
-                            if (dx == 0 && dz == 0) continue;
-                            int nx = gx + dx;
-                            if ((uint)nx >= (uint)w) continue;
-                            if (distGrid[nx, nz] != ring - 1) continue;
-
-                            float kw = (dx == 0 || dz == 0) ? 1.0f : 0.6f;
-                            sum += targetRingStep[nx, nz] * kw;
-                            wt += kw;
-                        }
-                    }
-
-                    float targetStep = wt > 1e-5f ? (sum / wt) : net.FinalStepFloat[gx, gz];
-                    targetRingStep[gx, gz] = targetStep;
-
-                    // Keep water basins untouched by shoulder fill so bridges cross cleanly over water
-                    if (!waterMask[gx, gz])
-                    {
-                        float orig = net.FinalStepFloat[gx, gz];
-                        float graded = orig + (targetStep - orig) * blend;
-                        net.FinalStepFloat[gx, gz] = PerlinNoise2D.Clamp(graded, 0f, Math.Max(0f, maxAllowedStep));
-                        net.IsRoadShoulder[gx, gz] = true;
-                    }
-                }
-
-                var tmp = currentRing;
-                currentRing = nextRing;
-                nextRing = tmp;
+                var tmp = cur;
+                cur = next;
+                next = tmp;
             }
+
+            return cur;
         }
     }
 }
