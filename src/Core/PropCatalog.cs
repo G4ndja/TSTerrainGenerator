@@ -97,7 +97,6 @@ namespace TSTerrainGenerator.Core
         private static readonly PropDef BushWild01 = new PropDef("5953e149-ebe9-48af-8dbd-114775080a86", "bush_wild_01", "Дикий куст", PropCategory.Trees, 0.58f, 1.16f, 0f, 1.00f, isLarge: false);
         private static readonly PropDef BushBerry01 = new PropDef("01ec8a0f-2971-4ddb-9612-98ce6c2d315e", "bush_berry_01", "Ягодный куст", PropCategory.Trees, 0.35f, 0.60f, 0f, 0.85f, isLarge: false);
         private static readonly PropDef BushBoxwood01 = new PropDef("102b7dd6-26db-4584-96e9-bb2b3acffcac", "boxwood_wild_01", "Самшитовый куст", PropCategory.Trees, 0.48f, 1.00f, 0f, 0.75f, isLarge: false);
-        private static readonly PropDef BushThorns01 = new PropDef("d567b809-14d9-4724-8ecc-d7e501ee61cc", "bush_thorns_01", "Колючий куст", PropCategory.Trees, 0.52f, 1.04f, 0f, 0.90f, isLarge: false);
         private static readonly PropDef BushHedge01 = new PropDef("4e48eef6-f74a-41c2-a58f-348ec01f114e", "hedge_piece_01", "Живая изгородь", PropCategory.Trees, 0.62f, 1.00f, 0f, 0.45f, isLarge: false);
         private static readonly PropDef BushDead01 = new PropDef("c3aa7f07-217c-4f99-81c6-6137637692c7", "Dead Bush 01", "Сухой куст (малый)", PropCategory.Trees, 0.42f, 0.75f, 0f, 1.05f, isLarge: false);
         private static readonly PropDef BushDead02 = new PropDef("5b6166d1-98c7-46d3-83e6-040ad6231621", "Dead Bush 02", "Сухой куст (большой)", PropCategory.Trees, 0.58f, 1.51f, 0f, 0.80f, isLarge: false);
@@ -126,15 +125,11 @@ namespace TSTerrainGenerator.Core
         private static readonly PropDef VinesThornsH01 = new PropDef("b30ef496-801a-4e53-8038-130bbfa23573", "vines_thorns_h_01", "Колючие плети", PropCategory.Grass, 0.58f, 0.44f, 0f, 0.75f);
         private static readonly PropDef SwampReed01 = new PropDef("63650e1d-6b11-4807-afd1-17aaf3330a68", "swamp reed 01", "Камыш 1", PropCategory.Grass, 0.45f, 1.60f, 0f, 1.35f);
         private static readonly PropDef SwampReed02 = new PropDef("a2d4ea14-e21c-43d2-a884-0037f6ac4c25", "swamp reed 02", "Камыш 2", PropCategory.Grass, 0.34f, 1.59f, 0f, 1.30f);
-        private static readonly PropDef SwampHorsetail01 = new PropDef("3dae85f6-7870-4751-8e14-9a07e15cdb4b", "swamp reed horsetail 01", "Хвощ 1", PropCategory.Grass, 0.34f, 0.79f, 0f, 1.15f);
-        private static readonly PropDef SwampHorsetail04 = new PropDef("f162d284-f144-4c62-8346-050ba33e4161", "swamp reed horsetail 04", "Хвощ 2", PropCategory.Grass, 0.28f, 1.59f, 0f, 1.10f);
-        private static readonly PropDef SwampHorsetail05 = new PropDef("8411ea5f-577c-4bfa-86eb-e598f2fa50ed", "swamp reed horsetail 05", "Хвощ 3", PropCategory.Grass, 0.32f, 1.56f, 0f, 1.00f);
         private static readonly PropDef LilyPad01 = new PropDef("277edf44-e481-45a6-8a67-f91579e22778", "swamp lily pad 01", "Кувшинка 1", PropCategory.Grass, 0.42f, 0.07f, 0f, 1.40f, allowOnWater: true);
         private static readonly PropDef LilyPad02 = new PropDef("90e6eb4a-36ce-47db-b9dc-8ad6d69b12af", "swamp lily pad 02", "Кувшинка 2", PropCategory.Grass, 0.25f, 0.04f, 0f, 1.35f, allowOnWater: true);
         private static readonly PropDef LilyPad03 = new PropDef("9a38a18c-44fd-4dcf-9957-c30e234d8845", "swamp lily pad 03", "Кувшинка цветущая", PropCategory.Grass, 0.25f, 0.26f, 0f, 1.05f, allowOnWater: true);
         private static readonly PropDef LilyFlower = new PropDef("2fa04957-41fa-480b-9099-8939dd25956d", "swamp lily flower", "Водяная лилия", PropCategory.Grass, 0.24f, 0.27f, 0f, 0.90f, allowOnWater: true);
         private static readonly PropDef SeaweedSmall = new PropDef("9b346719-a894-429f-926b-5b4a3ac3a346", "Seaweed v1 small", "Прибрежные водоросли", PropCategory.Grass, 0.25f, 1.17f, -0.02f, 0.90f, shorelineOnly: true);
-        private static readonly PropDef SwampHorsetail02 = new PropDef("ee883ad9-758f-488e-8c4e-f300abd86e8c", "swamp reed horsetail 02", "Подводный хвощ", PropCategory.Grass, 0.16f, 0.79f, -0.02f, 1.05f, shorelineOnly: true);
         private static readonly PropDef CoralSmall01 = new PropDef("8526aef4-481d-488e-a191-aa8958e705ec", "Coral v1 small", "Малый коралл 1", PropCategory.Grass, 0.18f, 0.38f, -0.01f, 0.75f, shorelineOnly: true);
         private static readonly PropDef CoralSmall02 = new PropDef("5e8b4822-a4e3-407d-9736-62381bb83fe4", "Coral v2 small", "Малый коралл 2", PropCategory.Grass, 0.33f, 0.19f, -0.01f, 0.85f, shorelineOnly: true);
         private static readonly PropDef MushroomPatch01 = new PropDef("c5c65fd7-190d-4b9d-8c57-b7f9a2378ee5", "Mushroom Patch (Forest) 01", "Лесные грибы 1", PropCategory.Grass, 0.44f, 0.28f, 0f, 1.10f);
@@ -279,10 +274,10 @@ namespace TSTerrainGenerator.Core
         private static readonly PropDef TaigaPineSapling = new PropDef("3f883945-6d03-4a4b-a1bb-511213c3b9da", "Stackable Pine Top", "Молодая таёжная ёлка", PropCategory.Trees, 0.56f, 2.42f, 0f, 0.65f, isLarge: true);
         private static readonly PropDef TaigaDarkCypress = new PropDef("63b75cb6-2493-4364-8acb-9343304adaf6", "cypress_tree_01", "Узкая пихта", PropCategory.Trees, 0.38f, 3.91f, 0f, 0.42f, isLarge: true);
         private static readonly PropDef TaigaDeadSnag = new PropDef("afc09e2f-3673-4f91-b8b1-5b9df1537da6", "Dead Tree 02", "Тёмный сухостой", PropCategory.Trees, 0.48f, 2.51f, 0f, 0.07f, isLarge: true);
-        private static readonly PropDef TaigaBushThorns = new PropDef("d567b809-14d9-4724-8ecc-d7e501ee61cc", "bush_thorns_01", "Таёжный терновник", PropCategory.Trees, 0.52f, 1.04f, 0f, 0.30f, isLarge: false);
-        private static readonly PropDef TaigaBushBoxwood = new PropDef("102b7dd6-26db-4584-96e9-bb2b3acffcac", "boxwood_wild_01", "Тёмный кустарник", PropCategory.Trees, 0.48f, 1.00f, 0f, 0.24f, isLarge: false);
+        private static readonly PropDef TaigaBushBoxwood = new PropDef("102b7dd6-26db-4584-96e9-bb2b3acffcac", "boxwood_wild_01", "Тёмный кустарник", PropCategory.Trees, 0.48f, 1.00f, 0f, 0.28f, isLarge: false);
+        private static readonly PropDef TaigaBushWild = new PropDef("5953e149-ebe9-48af-8dbd-114775080a86", "bush_wild_01", "Таёжный куст", PropCategory.Trees, 0.58f, 1.16f, 0f, 0.24f, isLarge: false);
         private static readonly PropDef TaigaBushBerry = new PropDef("01ec8a0f-2971-4ddb-9612-98ce6c2d315e", "bush_berry_01", "Таёжный ягодник", PropCategory.Trees, 0.35f, 0.60f, 0f, 0.20f, isLarge: false);
-        private static readonly PropDef TaigaBushDead = new PropDef("c3aa7f07-217c-4f99-81c6-6137637692c7", "Dead Bush 01", "Сухой валежник", PropCategory.Trees, 0.42f, 0.75f, 0f, 0.16f, isLarge: false);
+        private static readonly PropDef TaigaBushDead = new PropDef("c3aa7f07-217c-4f99-81c6-6137637692c7", "Dead Bush 01", "Сухой валежник", PropCategory.Trees, 0.42f, 0.75f, 0f, 0.14f, isLarge: false);
 
         private static readonly PropDef[] AllBridgeStructuralProps =
         {
@@ -348,10 +343,10 @@ namespace TSTerrainGenerator.Core
                 debris: new[] { LogWithMoss, PineStump, PineChopped, TreeMushroomChopped, Root01, Root02, WoodPile, LogPile, DirtPile });
 
             // Taiga (Тайга): dense dark boreal conifer forest — towering custom modular stacked pines/spruces,
-            // dark pinecones, ferns, horsetail, brown forest mushrooms, mossy boulders & dark fallen conifer trunks (0 bright flowers/maple leaves!)
+            // dark pinecones, ferns, brown forest mushrooms, mossy boulders & dark fallen conifer trunks (0 bright flowers/maple leaves/thorns/horsetail!)
             RegisterBiome(BiomeId.Taiga,
-                trees: new[] { ModularTaigaPine, TaigaPineSapling, TaigaDarkCypress, TaigaDeadSnag, TaigaBushThorns, TaigaBushBoxwood, TaigaBushBerry, TaigaBushDead },
-                grass: new[] { ForestPinecones, Fern01, Fern02, SwampHorsetail01, MushroomPatch02, MushroomPatch03, VinesThornsH01 },
+                trees: new[] { ModularTaigaPine, TaigaPineSapling, TaigaDarkCypress, TaigaDeadSnag, TaigaBushBoxwood, TaigaBushWild, TaigaBushBerry, TaigaBushDead },
+                grass: new[] { ForestPinecones, Fern01, Fern02, MushroomPatch02, MushroomPatch03, VinesThornsH01 },
                 rocks: new[] { MossRock01, RockPebbles01, RockSmall, BoulderLarge, RockMossyLarge, RockLarge02 },
                 debris: new[] { PineChopped, PineStump, TreeMushroomChopped, Root01, Root02, Root03, WoodPile, LogPile, DirtPile, AnimalBone01 });
 
@@ -376,16 +371,16 @@ namespace TSTerrainGenerator.Core
                 rocks: new[] { BoulderLargeSnow, SnowMound01, SnowMound02, SnowMound03, IcicleBulk, IcicleColumn, Crystal01, Crystal02, Crystal03 },
                 debris: new[] { PineChopped, PineStump, LogPile, AnimalBone01, Campfire, CampSupplies, RoadSign });
 
-            // Swamp (Болото): de-cluttered authentic bog — swamp/dead trees, thorns, reeds, ferns, vines, forest mushrooms, mossy rocks, roots & mossy logs
+            // Swamp (Болото): de-cluttered authentic bog — swamp/dead trees, reeds, ferns, vines, forest mushrooms, mossy rocks, roots & mossy logs
             RegisterBiome(BiomeId.Swamp,
-                trees: new[] { TreeSwampTop, TreeDead01, TreeDead02, TreeDead03, BushWild01, BushThorns01, BushDead01, BushDead02 },
-                grass: new[] { SwampReed01, SwampReed02, SwampHorsetail01, SwampHorsetail04, SwampHorsetail05, Fern01, Fern02, JunglePlant01, PitcherPlant, VineFloor01, VinesThornsH01, MushroomPatch01, MushroomPatch02, MushroomPatch03 },
+                trees: new[] { TreeSwampTop, TreeDead01, TreeDead02, TreeDead03, BushWild01, BushDead01, BushDead02 },
+                grass: new[] { SwampReed01, SwampReed02, Fern01, Fern02, JunglePlant01, PitcherPlant, VineFloor01, VinesThornsH01, MushroomPatch01, MushroomPatch02, MushroomPatch03 },
                 rocks: new[] { MossRock01, RockMossyLarge },
                 debris: new[] { LogWithMoss, TreeMushroomChopped, Root01, Root02, Root03, WoodPile, DirtPile, BonePile01, AnimalSkull, Skeleton01 });
 
             // RockyHighlands (Скалы): Wheat Bunch & rock_large001 purged
             RegisterBiome(BiomeId.RockyHighlands,
-                trees: new[] { TreePineGreen, TreeCypress01, TreeDead01, TreeDead02, TreeDead03, BushThorns01, BushDead01, BushDead02 },
+                trees: new[] { TreePineGreen, TreeCypress01, TreeDead01, TreeDead02, TreeDead03, BushBoxwood01, BushDead01, BushDead02 },
                 grass: new[] { ForestPinecones, Fern01 },
                 rocks: new[] { RockSmall, RockPebbles01, BoulderLarge, RockLarge02, StalagmiteDark01, StalagmiteFormation, Stalagmite02, StalagmiteFlowstone, CoalHeap, Crystal01, Crystal05 },
                 debris: new[] { PineChopped, PineStump, RuinsRockpile, Rubble, RubblePebbles, RubbleRocksPile, LogPile, DirtPile, AnimalBone01, AnimalSkull, Campfire, CampSupplies });
@@ -399,14 +394,14 @@ namespace TSTerrainGenerator.Core
 
             // AncientRuins (Руины): untouched
             RegisterBiome(BiomeId.AncientRuins,
-                trees: new[] { TreeOak01, TreeCypress01, TreeMapleAutumn, TreeDead01, TreeDead02, TreeDead03, BushMedium, BushReg01, BushWild01, BushBoxwood01, BushThorns01, BushHedge01 },
+                trees: new[] { TreeOak01, TreeCypress01, TreeMapleAutumn, TreeDead01, TreeDead02, TreeDead03, BushMedium, BushReg01, BushWild01, BushBoxwood01, BushHedge01 },
                 grass: new[] { Fern01, Fern02, BrushRose01, MapleLeaves01, VineFloor01, VineFloor02, VinesThornsH01, MushroomPatch03 },
                 rocks: new[] { RockSmall, BoulderLarge, MossRock01 },
                 debris: new[] { RuinsRockpile, Rubble, RubblePebbles, RubbleRocksPile, Gravestone02, StoneMonument01, RuinStatue03, JunglePillar01, LogWithMoss, Root01, WoodPile, BonePile01, SkullPile, Skeleton01, Campfire, Barrel, BrokenBarrel, StackedCrates, Sacks, DesertPottery, WagonWheel, RoadSign });
 
             // Aberration (Искажение): giant mushroom caps purged; glowing small shrooms, crystals, aberration decor, dead/hell trees & pillars kept
             RegisterBiome(BiomeId.Aberration,
-                trees: new[] { TreeDead01, TreeDead03, TreeHellCrisp, BushThorns01, HellSpearV2 },
+                trees: new[] { TreeDead01, TreeDead03, TreeHellCrisp, BushDead01, HellSpearV2 },
                 grass: new[] { AberrationGrass, AberrationGrassSingle, ShroomBulbs01, ShroomFlaired01, ShroomHat01, Polips01, FungusBulb01, VinesThornsH01 },
                 rocks: new[] { AberrationPillarV1, AberrationPillarV2, Crystal01, Crystal02, Crystal03, Crystal05, HellSpikeV1, HellSpikeV2, StalagmiteDark01, StalagmiteFormation },
                 debris: new[] { AberrationDecor03, AberrationDecor01, AberrationMound, BonePile01, SkullPile });
@@ -422,9 +417,9 @@ namespace TSTerrainGenerator.Core
             // WaterBodyKind-specific shoreline accents (Stream: pebbles/ferns/moss rocks; River: reeds/pebbles/rocks; Lake: reeds/moss rocks/ferns)
             WaterKindShorelinePools[(WaterBodyKind.Stream, PropCategory.Grass)] = new[] { Fern01, Fern02 };
             WaterKindShorelinePools[(WaterBodyKind.Stream, PropCategory.Rocks)] = new[] { RockPebbles01, RockSmall, MossRock01 };
-            WaterKindShorelinePools[(WaterBodyKind.River, PropCategory.Grass)] = new[] { SwampReed01, SwampReed02, SwampHorsetail01, SwampHorsetail04 };
+            WaterKindShorelinePools[(WaterBodyKind.River, PropCategory.Grass)] = new[] { SwampReed01, SwampReed02, Fern01 };
             WaterKindShorelinePools[(WaterBodyKind.River, PropCategory.Rocks)] = new[] { RockPebbles01, RockSmall, MossRock01 };
-            WaterKindShorelinePools[(WaterBodyKind.Lake, PropCategory.Grass)] = new[] { SwampReed01, SwampReed02, SwampHorsetail01, SwampHorsetail04, SwampHorsetail05, Fern01 };
+            WaterKindShorelinePools[(WaterBodyKind.Lake, PropCategory.Grass)] = new[] { SwampReed01, SwampReed02, Fern01, Fern02 };
             WaterKindShorelinePools[(WaterBodyKind.Lake, PropCategory.Rocks)] = new[] { MossRock01, RockSmall, RockPebbles01 };
 
             // Sea Coastline beach pools: washed-up kelp/seaweed, tidepool reefs & sandy pebbles, shells, starfish, barnacles, driftwood & rare shipwrecks!
@@ -449,7 +444,7 @@ namespace TSTerrainGenerator.Core
                         : biome == BiomeId.Snow
                             ? new[] { TreePineSnow, BushDead01 }
                             : biome == BiomeId.Taiga
-                                ? new[] { ModularTaigaPine, TaigaPineSapling, TaigaBushThorns }
+                                ? new[] { ModularTaigaPine, TaigaPineSapling, TaigaBushBoxwood }
                                 : biome == BiomeId.Forest
                                     ? new[] { TreeOak01, TreePineGreen, BushWild01 }
                                     : new[] { BushWild01, TreeSwampTop };
@@ -458,7 +453,7 @@ namespace TSTerrainGenerator.Core
                     ? new[] { HellSpearV1, VinesThornsH01 }
                     : biome == BiomeId.Aberration
                         ? new[] { ShroomHat01, Polips01, AberrationGrass }
-                        : new[] { SwampReed01, SwampReed02, SwampHorsetail01, SwampHorsetail04, SwampHorsetail05, Fern01, SeaweedSmall };
+                        : new[] { SwampReed01, SwampReed02, Fern01, Fern02, SeaweedSmall };
 
                 PropDef[] shoreRocks = biome == BiomeId.Desert
                     ? new[] { DesertRockPile, RockPebbles01, ReefRockBottom }
@@ -512,7 +507,7 @@ namespace TSTerrainGenerator.Core
             var riverTemperate = new[]
             {
                 RockPebbles01, RockSmall, MossRock01, RubblePebbles,
-                Fern01, SwampHorsetail01, SwampHorsetail02, SeaweedSmall,
+                Fern01, SeaweedSmall,
                 Root01, Root02, LogWithMoss, ClamMedium, ShellsSet03, BonePile01
             };
 
@@ -523,7 +518,7 @@ namespace TSTerrainGenerator.Core
 
             var lakeTemperate = new[]
             {
-                RockPebbles01, RockSmall, MossRock01, Fern01, SwampHorsetail01, SwampHorsetail02, SeaweedSmall,
+                RockPebbles01, RockSmall, MossRock01, Fern01, SeaweedSmall,
                 ShellsSet03, ClamMedium, BlueShell02, Barnacles01, LogWithMoss, Root01, Root03,
                 BrokenBarrel, SunkenAnchorSmall, BonePile01
             };
@@ -548,7 +543,7 @@ namespace TSTerrainGenerator.Core
 
             var taigaBed = new[]
             {
-                RockPebbles01, RockSmall, MossRock01, RubblePebbles, Fern01, SwampHorsetail01, SwampHorsetail02,
+                RockPebbles01, RockSmall, MossRock01, RubblePebbles, Fern01,
                 PineChopped, Root01, Root02, ClamMedium
             };
 
@@ -559,7 +554,7 @@ namespace TSTerrainGenerator.Core
 
             var swampBed = new[]
             {
-                Fern01, SwampHorsetail01, SwampHorsetail02, SeaweedSmall, MossRock01, RockPebbles01,
+                Fern01, SeaweedSmall, MossRock01, RockPebbles01,
                 Root01, Root02, Root03, LogWithMoss, BonePile01, AnimalSkull, Skeleton01
             };
 
@@ -706,7 +701,7 @@ namespace TSTerrainGenerator.Core
                         break;
 
                     case BiomeId.RockyHighlands:
-                        vergeBushes = new[] { BushThorns01, BushDead01, BushBoxwood01 };
+                        vergeBushes = new[] { BushDead01, BushBoxwood01 };
                         vergeFlora = new[] { Fern01, BrushRose01, ForestPinecones };
                         vergePebbles = new[] { RockPebbles01, RockSmall, MossRock01 };
                         vergeDebris = new[] { RubblePebbles, Root02 };
@@ -720,15 +715,15 @@ namespace TSTerrainGenerator.Core
                         break;
 
                     case BiomeId.Aberration:
-                        vergeBushes = new[] { BushThorns01 };
+                        vergeBushes = new[] { BushDead01 };
                         vergeFlora = new[] { AberrationGrass, AberrationGrassSingle, ShroomHat01, Polips01 };
                         vergePebbles = new[] { RockPebbles01, Crystal03 };
                         vergeDebris = new[] { AberrationDecor03 };
                         break;
 
                     case BiomeId.Swamp:
-                        vergeBushes = new[] { BushWild01, BushThorns01 };
-                        vergeFlora = new[] { Fern01, Fern02, SwampHorsetail01, MushroomPatch01, VineFloor01 };
+                        vergeBushes = new[] { BushWild01, BushDead01 };
+                        vergeFlora = new[] { Fern01, Fern02, MushroomPatch01, VineFloor01 };
                         vergePebbles = new[] { MossRock01, RockPebbles01, RockSmall };
                         vergeDebris = new[] { Root02, Root01 };
                         break;
@@ -748,14 +743,14 @@ namespace TSTerrainGenerator.Core
                         break;
 
                     case BiomeId.Taiga:
-                        vergeBushes = new[] { TaigaBushThorns, TaigaBushBoxwood, TaigaBushBerry, TaigaBushDead };
-                        vergeFlora = new[] { ForestPinecones, Fern01, Fern02, SwampHorsetail01, MushroomPatch02, MushroomPatch03 };
+                        vergeBushes = new[] { TaigaBushBoxwood, TaigaBushWild, TaigaBushBerry, TaigaBushDead };
+                        vergeFlora = new[] { ForestPinecones, Fern01, Fern02, MushroomPatch02, MushroomPatch03 };
                         vergePebbles = new[] { RockPebbles01, MossRock01, RockSmall };
                         vergeDebris = new[] { Root02, RubblePebbles, PineChopped };
                         break;
 
                     case BiomeId.AncientRuins:
-                        vergeBushes = new[] { BushBoxwood01, BushBerry01, BushReg01, BushThorns01 };
+                        vergeBushes = new[] { BushBoxwood01, BushBerry01, BushReg01 };
                         vergeFlora = new[] { BrushRose01, PlumeriaFlower, Fern01, VineFloor01, MushroomPatch03 };
                         vergePebbles = new[] { RockPebbles01, RockSmall, MossRock01 };
                         vergeDebris = new[] { RubblePebbles, Root02 };
@@ -798,7 +793,7 @@ namespace TSTerrainGenerator.Core
             ShellsSet03, SeaStarfishDecor, BlueShell02, BlueShell03, StarfishSmall,
             Root02, WoodPile, CoastalDriftPlank, CoastalShipAnchor, CoastalBeachedBoatBow
         };
-        private static readonly PropDef[] FreshSandEdgeGrass = { SwampReed01, SwampReed02, SwampHorsetail01, SwampHorsetail04 };
+        private static readonly PropDef[] FreshSandEdgeGrass = { SwampReed01, SwampReed02, Fern01 };
         private static readonly PropDef[] FreshSandDebris = { ClamMedium, ShellsSet03, Root02, WoodPile };
         private static readonly PropDef[] TropicalBeachTrees = { TreePalm01, TreePalm02, BushDead01 };
         private static readonly PropDef[] TemperateBeachScrub = { BushDead01 };

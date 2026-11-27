@@ -358,14 +358,14 @@ namespace TSTerrainGenerator.Core
                     DebrisPerCell = 0.15f;
                     break;
 
-                case 2: // Густой лес <= 3
+                case 2: // Густой лес <= 3 (уменьшен на треть для комфортной читаемости карты)
                     EnableProps = true;
                     MaxPropsPerCell = RecommendedMaxPropsPerCell;
-                    PropGlobalDensity = 0.85f;
-                    TreesPerCell = 0.70f;
-                    GrassPerCell = 1.45f;
-                    RocksPerCell = 0.35f;
-                    DebrisPerCell = 0.25f;
+                    PropGlobalDensity = 0.68f;
+                    TreesPerCell = 0.58f;
+                    GrassPerCell = 1.20f;
+                    RocksPerCell = 0.29f;
+                    DebrisPerCell = 0.21f;
                     break;
 
                 case 3: // Пусто

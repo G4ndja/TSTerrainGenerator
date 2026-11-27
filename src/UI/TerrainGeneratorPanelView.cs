@@ -2714,8 +2714,8 @@ namespace TSTerrainGenerator.UI
                 matched = 1;
             }
             else if (_settings.MaxPropsPerCell == TerrainGenSettings.RecommendedMaxPropsPerCell &&
-                     Mathf.Abs(_settings.PropGlobalDensity - 0.85f) < 0.03f &&
-                     Mathf.Abs(_settings.TreesPerCell - 0.70f) < 0.03f)
+                     Mathf.Abs(_settings.PropGlobalDensity - 0.68f) < 0.03f &&
+                     Mathf.Abs(_settings.TreesPerCell - 0.58f) < 0.03f)
             {
                 matched = 2;
             }

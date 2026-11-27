@@ -229,10 +229,9 @@ namespace TSTerrainGenerator.Core
                         out float debrisBiomeMult);
 
                     float rawTreeNoise = forestNoise.SampleFbm01(gx, gz, 14f, 3, 0.5f, 2.0f);
-                    // Taiga maintains a dense continuous boreal wall of conifers (no wide bald meadow clearings),
-                    // while deciduous/temperate biomes keep organic glades & groves.
+                    // Taiga maintains a thick boreal canopy with natural mossy breathing pockets (never suffocatingly solid)
                     float forestCluster = cell.ResolvedBiome == BiomeId.Taiga
-                        ? (0.72f + PerlinNoise2D.SmoothStep(0.14f, 0.78f, rawTreeNoise) * 1.55f)
+                        ? (0.36f + PerlinNoise2D.SmoothStep(0.20f, 0.82f, rawTreeNoise) * 1.65f)
                         : (PerlinNoise2D.SmoothStep(0.26f, 0.82f, rawTreeNoise) * 2.1f);
                     float floraCluster = 0.25f + floraNoise.SampleFbm01(gx, gz, 9f, 2, 0.5f, 2.0f) * 1.55f;
                     float rockCluster = PerlinNoise2D.SmoothStep(0.28f, 0.84f, rockNoise.SampleFbm01(gx, gz, 11f, 2, 0.5f, 2.0f)) * 1.95f;
@@ -402,13 +401,9 @@ namespace TSTerrainGenerator.Core
                         if (biomePool.Count == 0 && (shorePool == null || shorePool.Count == 0) && (vergePool == null || vergePool.Count == 0))
                             continue;
 
-                        int cellMaxLarge = (cell.ResolvedBiome == BiomeId.Taiga && maxPerCell >= 2)
-                            ? Math.Min(2, maxPerCell)
-                            : maxLargePerCell;
-
                         for (int k = 0; k < desired && cellPlacedCount < maxPerCell; k++)
                         {
-                            bool allowLarge = cellLargeCount < cellMaxLarge;
+                            bool allowLarge = cellLargeCount < maxLargePerCell;
                             bool cellAllowWideRocks = allowWideRocks;
 
                             if (isNearRoadVerge && propMask < TerrainPaintOverlay.PropMaskAllBiome)
@@ -1363,8 +1358,8 @@ namespace TSTerrainGenerator.Core
                     trees = 1.65f; grass = 1.35f; rocks = 0.50f; debris = 1.25f;
                     break;
                 case BiomeId.Taiga:
-                    // Boreal conifer Taiga: substantially denser standing trees than Forest, dark mossy rocks, pinecones & fallen trunks
-                    trees = 3.45f; grass = 1.05f; rocks = 0.72f; debris = 1.18f;
+                    // Boreal conifer Taiga: noticeably denser standing trees than Forest while keeping breathable glades
+                    trees = 2.35f; grass = 1.00f; rocks = 0.70f; debris = 1.15f;
                     break;
                 case BiomeId.Jungle:
                     trees = 1.65f; grass = 1.55f; rocks = 0.60f; debris = 1.10f;
