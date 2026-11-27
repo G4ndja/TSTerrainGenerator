@@ -34,7 +34,9 @@ namespace TSTerrainGenerator.Core
         None = 0,
         ThroughRiver = 1,
         RiverAndTributaries = 2,
-        Lakeland = 3
+        Lakeland = 3,
+        GreatLake = 4,
+        SeaCoast = 5
     }
 
     public enum RiverFlowDirection
@@ -44,14 +46,21 @@ namespace TSTerrainGenerator.Core
         Horizontal = 2
     }
 
+    public enum BridgeStyle
+    {
+        AutoByRoad = 0,
+        Wooden = 1,
+        Stone = 2
+    }
+
     /// <summary>
-    /// Complete configuration for 2x2 Perlin-noise procedural terrain generation (up to 128x128 2x2 cells = 256x256 1x1 tiles).
+    /// Complete configuration for 2x2 Perlin-noise procedural terrain generation (up to 256x256 2x2 cells = 512x512 1x1 tiles).
     /// </summary>
     [Serializable]
     public sealed class TerrainGenSettings
     {
         public const int MinGridSize2x2 = 4;
-        public const int MaxGridSize2x2 = 128; // 128x128 2x2 tiles = 256x256 standard 1x1 tiles
+        public const int MaxGridSize2x2 = 256; // 256x256 2x2 tiles = 512x512 standard 1x1 tiles (512x512 world units)
         public const int RecommendedMaxPropsPerCell = 3;
 
         // Default Multi-Biome mask: Grassland, Forest, Jungle, Desert, Snow, Swamp, RockyHighlands
@@ -122,7 +131,8 @@ namespace TSTerrainGenerator.Core
         public float RoadSlopeAvoidance = 0.72f;    // 0..1 slope penalty weight for A* pathfinding
         public float RoadMeanderStrength = 0.35f;   // 0..1 organic curvature noise weight
         public bool RoadSmoothProfile = true;
-        public bool RoadAllowBridgesOverWater = false;
+        public bool RoadAllowBridgesOverWater = true;
+        public BridgeStyle RoadBridgeStyle = BridgeStyle.AutoByRoad;
 
         // Procedural & painted medieval props (pure Medieval Fantasy pack)
         public bool EnableProps = true;
@@ -166,12 +176,14 @@ namespace TSTerrainGenerator.Core
 
             WaterLevelStep = Math.Clamp(WaterLevelStep, 0, Math.Max(0, MaxElevationSteps));
             RiverWidthCells = Math.Clamp(RiverWidthCells, 1, 4);
-            ShoreBlendCells = Math.Clamp(ShoreBlendCells, 1, 10);
+            ShoreBlendCells = Math.Clamp(ShoreBlendCells, 1, 14);
 
             if (!Enum.IsDefined(typeof(AutoWaterPreset), WaterPreset))
                 WaterPreset = AutoWaterPreset.RiverAndTributaries;
             if (!Enum.IsDefined(typeof(RiverFlowDirection), RiverDirection))
                 RiverDirection = RiverFlowDirection.AutoByRelief;
+            if (!Enum.IsDefined(typeof(BridgeStyle), RoadBridgeStyle))
+                RoadBridgeStyle = BridgeStyle.AutoByRoad;
 
             BiomeNoiseScale = PerlinNoise2D.Clamp(BiomeNoiseScale, 3f, 160f);
             BiomeMixBalance = PerlinNoise2D.Clamp01(BiomeMixBalance);
@@ -391,7 +403,20 @@ namespace TSTerrainGenerator.Core
                 case AutoWaterPreset.ThroughRiver: return "Река";
                 case AutoWaterPreset.RiverAndTributaries: return "Река и притоки";
                 case AutoWaterPreset.Lakeland: return "Озёрный край";
+                case AutoWaterPreset.GreatLake: return "Большое озеро";
+                case AutoWaterPreset.SeaCoast: return "Морской берег";
                 default: return preset.ToString();
+            }
+        }
+
+        public static string GetBridgeStyleNameRu(BridgeStyle style)
+        {
+            switch (style)
+            {
+                case BridgeStyle.AutoByRoad: return "Авто (по дороге)";
+                case BridgeStyle.Wooden: return "Деревянный";
+                case BridgeStyle.Stone: return "Каменный";
+                default: return style.ToString();
             }
         }
 

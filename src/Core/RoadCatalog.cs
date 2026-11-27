@@ -244,6 +244,41 @@ namespace TSTerrainGenerator.Core
             new RgbColor(142, 136, 122),
             isHalfThickness: false);
 
+        // Verified 2x2 Wooden Bridge Deck Tiles (exact 2.0x0.50x2.0 footprint, cy=0.25, non-deprecated)
+        public static readonly RoadTileDef BridgeWoodHeavyTile = new RoadTileDef(
+            "3769a3d0-b979-4a9d-a358-f02554ee5b92",
+            "Castle Ruins Wood - Large",
+            "Мост: тяжёлый деревянный настил (2x2)",
+            RoadTilePieceKind.Surface,
+            0.46f,
+            new RgbColor(136, 96, 58),
+            isHalfThickness: false);
+
+        public static readonly RoadTileDef BridgeWoodPlankTile = new RoadTileDef(
+            "6e8cee0f-afe4-4538-b0df-b339ab42bebb",
+            "Rural Floor 04",
+            "Мост: дощатый настил (2x2)",
+            RoadTilePieceKind.Surface,
+            0.34f,
+            new RgbColor(148, 108, 66),
+            isHalfThickness: false);
+
+        public static readonly RoadTileDef BridgeWoodTavernTile = new RoadTileDef(
+            "e62c6746-cecf-46bf-8b20-f81738f1d220",
+            "Tavern Floor 03",
+            "Мост: тёсаный брус (2x2)",
+            RoadTilePieceKind.Surface,
+            0.20f,
+            new RgbColor(128, 88, 54),
+            isHalfThickness: false);
+
+        private static readonly RoadTileDef[] WoodenBridgeDeckTiles =
+        {
+            BridgeWoodHeavyTile,
+            BridgeWoodPlankTile,
+            BridgeWoodTavernTile
+        };
+
         private static readonly RoadTypeDef[] AllRoadTypeDefs =
         {
             new RoadTypeDef(
@@ -570,7 +605,63 @@ namespace TSTerrainGenerator.Core
             }
             if (seen.Add(MasonryFoundationTile.Guid))
                 uniqueList.Add(MasonryFoundationTile);
+            for (int i = 0; i < WoodenBridgeDeckTiles.Length; i++)
+            {
+                if (seen.Add(WoodenBridgeDeckTiles[i].Guid))
+                    uniqueList.Add(WoodenBridgeDeckTiles[i]);
+            }
             UniqueTileDefs = uniqueList.ToArray();
+        }
+
+        public static bool ResolveBridgeIsStone(BridgeStyle style, RoadType roadType, RoadMaterial material)
+        {
+            if (style == BridgeStyle.Wooden)
+                return false;
+            if (style == BridgeStyle.Stone)
+                return true;
+
+            // AutoByRoad: paved/highway roads build monumental Stone Bridges; trails & gravel/sand tracks build Wooden Bridges
+            return roadType == RoadType.IntercityHighway ||
+                   material == RoadMaterial.Cobblestone ||
+                   material == RoadMaterial.MedievalFlagstone ||
+                   material == RoadMaterial.AncientPaved;
+        }
+
+        public static RoadTileDef SelectBridgeDeckTile(
+            bool isStoneBridge,
+            RoadMaterial roadMaterial,
+            int neighborMask4,
+            int seed,
+            int gx,
+            int gz,
+            bool randomizeRotation,
+            out byte rotationCode)
+        {
+            if (isStoneBridge)
+            {
+                RoadMaterial stoneMat =
+                    (roadMaterial == RoadMaterial.Cobblestone ||
+                     roadMaterial == RoadMaterial.MedievalFlagstone ||
+                     roadMaterial == RoadMaterial.AncientPaved)
+                        ? roadMaterial
+                        : RoadMaterial.MedievalFlagstone;
+
+                return SelectRoadTile(stoneMat, neighborMask4, seed, gx, gz, randomizeRotation, out rotationCode);
+            }
+
+            // Wooden plank deck: orient plank grain consistently along the dominant road axis when straight
+            int mask = neighborMask4 & 0x0F;
+            bool nsAxis = (mask & (DirNorth | DirSouth)) != 0 && (mask & (DirEast | DirWest)) == 0;
+            bool ewAxis = (mask & (DirEast | DirWest)) != 0 && (mask & (DirNorth | DirSouth)) == 0;
+
+            if (nsAxis)
+                rotationCode = (PerlinNoise2D.Hash01(seed, gx, gz, 97) < 0.5f) ? (byte)0 : (byte)12;
+            else if (ewAxis)
+                rotationCode = (PerlinNoise2D.Hash01(seed, gx, gz, 97) < 0.5f) ? (byte)6 : (byte)18;
+            else
+                rotationCode = randomizeRotation ? PerlinNoise2D.HashRotation90Code(seed, gx, gz, 97) : (byte)0;
+
+            return SelectWeightedSurfaceTile(WoodenBridgeDeckTiles, seed, gx, gz);
         }
 
         /// <summary>

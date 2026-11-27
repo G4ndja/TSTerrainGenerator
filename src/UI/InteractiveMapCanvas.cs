@@ -21,11 +21,11 @@ namespace TSTerrainGenerator.UI
         IScrollHandler
     {
         public const float MinZoom = 1.0f;
-        public const float MaxZoom = 6.0f;
+        public const float MaxZoom = 10.0f;
 
         private static readonly float[] ZoomButtonStops =
         {
-            1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f, 4.0f, 5.0f, 6.0f
+            1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f, 4.0f, 5.0f, 6.0f, 8.0f, 10.0f
         };
 
         private RectTransform _viewportRect;

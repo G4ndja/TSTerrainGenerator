@@ -90,10 +90,25 @@ namespace TSTerrainGenerator.Core
                     if (propMask == TerrainPaintOverlay.PropMaskErase)
                         continue;
 
-                    // 2. Road & Slope obstacle clearing:
+                    // 2a. Procedural 3D Bridge Structural Assembly (railings/parapets & riverbed-to-deck support piles/piers)
+                    if (cell.IsBridge)
+                    {
+                        PopulateBridgeStructureForCell(
+                            result,
+                            ref cell,
+                            gx,
+                            gz,
+                            w,
+                            d,
+                            settings.Seed,
+                            uniquePropGuids);
+                        continue;
+                    }
+
+                    // 2b. Road & Slope obstacle clearing:
                     //    - Strictly 0 props on road carriageway (IsRoad)
                     //    - Automatically clear ALL natural obstacles (trees, bushes, rocks, flora, debris) from lateral
-                    //      cut/embankment slopes (IsRoadShoulder), placing only sparse human retaining supports on steep cuts/fills!
+                    //      cut/embankment slopes (IsRoadShoulder), placing only sparse human retaining supports / bridge bollards!
                     if (settings.PropsAvoidRoads)
                     {
                         if (cell.IsRoad)
@@ -139,6 +154,10 @@ namespace TSTerrainGenerator.Core
                         else
                             isNearLand = true;
                     }
+
+                    bool isWideSeaBeach = !cell.IsWater && cell.NearestWaterKind == WaterBodyKind.Sea && cell.ShoreDistance <= 5.2f;
+                    if (isWideSeaBeach && adjacentWaterKind == WaterBodyKind.None)
+                        adjacentWaterKind = WaterBodyKind.Sea;
 
                     bool isShoreline = adjacentWaterKind != WaterBodyKind.None;
                     bool isSteep = settings.PropsAvoidSteepSlopes && maxOrthoDelta >= 3;
@@ -241,7 +260,26 @@ namespace TSTerrainGenerator.Core
                     float expRocks = settings.RocksPerCell * globalDensity * rockBiomeMult * rockCluster;
                     float expDebris = settings.DebrisPerCell * globalDensity * debrisBiomeMult * debrisCluster;
 
-                    if (isShoreline)
+                    if (cell.NearestWaterKind == WaterBodyKind.Sea && cell.ShoreDistance <= 6.2f)
+                    {
+                        // Wide sunlit sea beach: keep open golden sand clear of heavy forest trees,
+                        // while enriching foreshore & tidewrack zone with shells, starfish, barnacles, kelp & driftwood!
+                        bool palmBiome = cell.ResolvedBiome == BiomeId.Jungle || cell.ResolvedBiome == BiomeId.Desert;
+                        if (cell.ShoreDistance <= 4.2f)
+                        {
+                            expTrees *= palmBiome ? 0.16f : 0.03f;
+                            expGrass *= cell.ShoreDistance <= 2.2f ? 0.55f : 0.35f;
+                            expRocks *= cell.ShoreDistance <= 2.6f ? 1.35f : 0.85f;
+                            expDebris = Math.Max(expDebris, 0.34f * globalDensity) * 1.65f;
+                        }
+                        else
+                        {
+                            // Backshore coastal dunes: windswept scrub, sparse dune grass & palms
+                            expTrees *= palmBiome ? 0.65f : 0.32f;
+                            expGrass *= 0.85f;
+                        }
+                    }
+                    else if (isShoreline)
                     {
                         expGrass *= adjacentWaterKind == WaterBodyKind.Stream ? 1.28f : 1.42f;
                         expRocks *= adjacentWaterKind == WaterBodyKind.Stream ? 1.32f : 1.18f;
@@ -253,7 +291,7 @@ namespace TSTerrainGenerator.Core
                         if (adjacentWaterKind != WaterBodyKind.Stream)
                             expTrees *= woodlandOrBog ? 0.80f : 0.28f;
                     }
-                    else if (cell.ShoreDistance > 1.0f && cell.ShoreDistance <= 2.4f)
+                    else if (cell.ShoreDistance > 1.0f && cell.ShoreDistance <= 2.8f)
                     {
                         expGrass *= 1.18f;
                     }
@@ -331,10 +369,11 @@ namespace TSTerrainGenerator.Core
                         {
                             bool allowLarge = cellLargeCount < maxLargePerCell;
                             IReadOnlyList<PropDef> pool = biomePool;
-                            if (shorePool != null && shorePool.Count > 0 &&
-                                (biomePool.Count == 0 || PerlinNoise2D.Hash01(settings.Seed, gx, gz, catSalt + 13 + k * 7) < 0.60f))
+                            if (shorePool != null && shorePool.Count > 0)
                             {
-                                pool = shorePool;
+                                float shorePref = adjacentWaterKind == WaterBodyKind.Sea ? 0.88f : 0.60f;
+                                if (biomePool.Count == 0 || PerlinNoise2D.Hash01(settings.Seed, gx, gz, catSalt + 13 + k * 7) < shorePref)
+                                    pool = shorePool;
                             }
 
                             var chosen = PickWeightedProp(pool, allowLarge, allowWideRocks, settings.Seed, gx, gz, catSalt + 29 + k * 23);
@@ -405,6 +444,10 @@ namespace TSTerrainGenerator.Core
                     break;
                 case WaterBodyKind.Lake:
                     baseChance = cell.WaterDepthSteps <= 2 ? 0.36f : 0.24f;
+                    break;
+                case WaterBodyKind.Sea:
+                    // Rich shallow coastal surf & reef zone (inDist <= 6), very sparse deep open ocean for maximum economy
+                    baseChance = cell.WaterInwardDistance <= 5.5f ? 0.40f : 0.08f;
                     break;
                 case WaterBodyKind.Natural:
                 default:
@@ -492,6 +535,207 @@ namespace TSTerrainGenerator.Core
             }
         }
 
+        private static void PopulateBridgeStructureForCell(
+            TerrainGenerationResult result,
+            ref TerrainCell2x2 cell,
+            int gx,
+            int gz,
+            int w,
+            int d,
+            int seed,
+            HashSet<Guid> uniquePropGuids)
+        {
+            float originX = gx * TerrainGenerationResult.TileFootprintUnits;
+            float originZ = gz * TerrainGenerationResult.TileFootprintUnits;
+            float cx = originX + 1.0f;
+            float cz = originZ + 1.0f;
+
+            float deckBottomY = cell.ElevationStep * TerrainGenerationResult.TileStepHeightUnits;
+            float deckTopY = (cell.ElevationStep + 1) * TerrainGenerationResult.TileStepHeightUnits;
+            float bedFloorY = Math.Max(0f, cell.WaterBedStep * TerrainGenerationResult.TileStepHeightUnits + 0.02f);
+            float bedTopY = (cell.WaterBedStep + 1) * TerrainGenerationResult.TileStepHeightUnits;
+
+            bool isStone = cell.IsStoneBridge;
+            PropDef railProp = isStone
+                ? (cell.ResolvedBiome == BiomeId.AncientRuins ? PropCatalog.BridgeStoneRopeFence2m : PropCatalog.BridgeStoneParapet2m)
+                : (cell.NearestWaterKind == WaterBodyKind.Sea ? PropCatalog.BridgeHarborRailing2m : PropCatalog.BridgeWoodRailing2m);
+
+            float railInset = isStone ? 0.26f : 0.15f;
+            int openSideMask = 0; // bit 0=N, 1=E, 2=S, 3=W
+            int placedInCell = 0;
+
+            // 1. Continuous 2m Side Railings / Parapets ONLY on open water-drop edges (walkway stays 100% open!)
+            for (int dir = 0; dir < 4; dir++)
+            {
+                int nx = gx + OrthoDx[dir];
+                int nz = gz + OrthoDz[dir];
+                if ((uint)nx >= (uint)w || (uint)nz >= (uint)d)
+                    continue;
+
+                ref TerrainCell2x2 nb = ref result.Cells[nx, nz];
+                if (nb.IsRoad)
+                    continue;
+
+                bool isOpenWaterOrDrop = nb.IsWater || (cell.ElevationStep - nb.ElevationStep) >= 2;
+                if (!isOpenWaterOrDrop)
+                    continue;
+
+                openSideMask |= (1 << dir);
+
+                float rx = cx;
+                float rz = cz;
+                byte rotCode;
+
+                switch (dir)
+                {
+                    case 0: // North (+Z)
+                        rz = originZ + 2.0f - railInset;
+                        rotCode = 0;
+                        break;
+                    case 1: // East (+X)
+                        rx = originX + 2.0f - railInset;
+                        rotCode = 6;
+                        break;
+                    case 2: // South (-Z)
+                        rz = originZ + railInset;
+                        rotCode = 12;
+                        break;
+                    default: // West (-X)
+                        rx = originX + railInset;
+                        rotCode = 18;
+                        break;
+                }
+
+                AddExactStructuralProp(result, railProp, gx, gz, rx, deckTopY, rz, rotCode, uniquePropGuids);
+                placedInCell++;
+            }
+
+            // 2. Underwater-to-Deck Support Piles (Wooden) or Stone Bridge Piers (Stone)
+            //    Strictly socketed between [bedFloorY .. deckTopY - 0.12f] so piles NEVER poke above the bridge deck!
+            bool shouldPlacePierHere = !isStone || (((gx + gz) & 1) == 0);
+            if (shouldPlacePierHere && openSideMask != 0)
+            {
+                for (int dir = 0; dir < 4; dir++)
+                {
+                    if ((openSideMask & (1 << dir)) == 0)
+                        continue;
+
+                    // On narrow 1-cell spans with opposite N+S or E+W open sides, place symmetric twin piles on both edges;
+                    // on wide bridges, each edge cell has 1 open side and gets its own outer pile/pier!
+                    float pierInset = isStone ? 0.34f : 0.24f;
+                    float px = cx;
+                    float pz = cz;
+                    switch (dir)
+                    {
+                        case 0: pz = originZ + 2.0f - pierInset; break;
+                        case 1: px = originX + 2.0f - pierInset; break;
+                        case 2: pz = originZ + pierInset; break;
+                        default: px = originX + pierInset; break;
+                    }
+
+                    PlaceBridgePierColumn(
+                        result,
+                        isStone,
+                        gx,
+                        gz,
+                        px,
+                        pz,
+                        bedFloorY,
+                        bedTopY,
+                        deckBottomY,
+                        deckTopY,
+                        uniquePropGuids,
+                        ref placedInCell);
+                }
+            }
+
+            if (placedInCell > 0)
+            {
+                result.CellPropCount[gx, gz] = (byte)Math.Min(8, placedInCell);
+                result.CellPropPreviewCategory[gx, gz] = (byte)PropCategory.Debris;
+            }
+        }
+
+        private static void PlaceBridgePierColumn(
+            TerrainGenerationResult result,
+            bool isStone,
+            int gx,
+            int gz,
+            float px,
+            float pz,
+            float bedFloorY,
+            float bedTopY,
+            float deckBottomY,
+            float deckTopY,
+            HashSet<Guid> uniquePropGuids,
+            ref int placedInCell)
+        {
+            PropDef shortPier = isStone ? PropCatalog.RoadStoneBollard : PropCatalog.BridgeWoodPile1m;     // H ~ 1.00m
+            PropDef tallPier = isStone ? PropCatalog.BridgeStonePier2m : PropCatalog.RoadShoringPillar2m; // H = 2.00m
+
+            float gapToDeckBottom = deckBottomY - bedTopY;
+            float maxTopAllowed = deckTopY - 0.12f;
+
+            if (gapToDeckBottom <= 1.02f)
+            {
+                float y = PerlinNoise2D.Clamp(maxTopAllowed - shortPier.Height, bedFloorY, deckBottomY);
+                if (y + shortPier.Height <= deckTopY - 0.05f)
+                {
+                    AddExactStructuralProp(result, shortPier, gx, gz, px, y, pz, 0, uniquePropGuids);
+                    placedInCell++;
+                }
+                return;
+            }
+
+            // Stack 2m piers cleanly from bedTopY up into the underside of the bridge deck
+            float topSegY = Math.Max(bedFloorY, maxTopAllowed - tallPier.Height);
+            if (topSegY + tallPier.Height <= deckTopY - 0.05f)
+            {
+                AddExactStructuralProp(result, tallPier, gx, gz, px, topSegY, pz, 0, uniquePropGuids);
+                placedInCell++;
+            }
+
+            float curY = bedTopY;
+            int safety = 4;
+            while (curY + 0.35f < topSegY && safety-- > 0)
+            {
+                if (curY + tallPier.Height <= deckTopY - 0.05f)
+                {
+                    AddExactStructuralProp(result, tallPier, gx, gz, px, curY, pz, 0, uniquePropGuids);
+                    placedInCell++;
+                }
+                curY += 1.85f;
+            }
+        }
+
+        private static void AddExactStructuralProp(
+            TerrainGenerationResult result,
+            PropDef prop,
+            int gx,
+            int gz,
+            float x,
+            float y,
+            float z,
+            byte rotCode,
+            HashSet<Guid> uniquePropGuids)
+        {
+            var placement = new PropPlacement
+            {
+                AssetId = prop.AssetId,
+                GridX = gx,
+                GridZ = gz,
+                RelX = (float)Math.Round(x * 100f) / 100f,
+                RelY = (float)Math.Round(Math.Max(0f, y + prop.EmbedY) * 100f) / 100f,
+                RelZ = (float)Math.Round(z * 100f) / 100f,
+                RotationCode = rotCode,
+                Category = prop.Category,
+                AssetName = prop.AssetName
+            };
+            result.Props.Add(placement);
+            uniquePropGuids.Add(placement.AssetId);
+            result.DebrisPropCount++;
+        }
+
         private static void TryPlaceRoadEarthworkProp(
             TerrainGenerationResult result,
             ref TerrainCell2x2 cell,
@@ -502,6 +746,48 @@ namespace TSTerrainGenerator.Core
             int seed,
             HashSet<Guid> uniquePropGuids)
         {
+            // Bridge Abutment Entrance Bollards / Lanterns right where dry road shoulders meet a 3D bridge!
+            if (cell.RoadDistance <= 1.45f)
+            {
+                bool touchesBridge = false;
+                bool stoneBridgeAdj = false;
+                for (int dz = -1; dz <= 1; dz++)
+                {
+                    int nz = gz + dz;
+                    if ((uint)nz >= (uint)d) continue;
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        if (dx == 0 && dz == 0) continue;
+                        int nx = gx + dx;
+                        if ((uint)nx >= (uint)w) continue;
+                        if (result.Cells[nx, nz].IsBridge)
+                        {
+                            touchesBridge = true;
+                            stoneBridgeAdj = result.Cells[nx, nz].IsStoneBridge;
+                            break;
+                        }
+                    }
+                    if (touchesBridge) break;
+                }
+
+                if (touchesBridge && PerlinNoise2D.Hash01(seed, gx, gz, 887) < 0.65f)
+                {
+                    PropDef abutmentProp = stoneBridgeAdj
+                        ? PropCatalog.RoadStoneBollard
+                        : (PerlinNoise2D.Hash01(seed, gx, gz, 889) < 0.28f
+                            ? PropCatalog.BridgeEntryTorch
+                            : PropCatalog.RoadRopeGuard);
+
+                    float surfY = (cell.ElevationStep + 1) * TerrainGenerationResult.TileStepHeightUnits;
+                    float bx = gx * TerrainGenerationResult.TileFootprintUnits + 1.0f;
+                    float bz = gz * TerrainGenerationResult.TileFootprintUnits + 1.0f;
+                    AddExactStructuralProp(result, abutmentProp, gx, gz, bx, surfY, bz, 0, uniquePropGuids);
+                    result.CellPropCount[gx, gz] = 1;
+                    result.CellPropPreviewCategory[gx, gz] = (byte)PropCategory.Debris;
+                    return;
+                }
+            }
+
             // Place subtle human-built retaining supports ONLY right at the toe of steep hill cuts
             // or guard bollards along the upper shoulder of high valley embankments (strictly <= 1 prop/cell).
             if (cell.RoadDistance > 1.55f)

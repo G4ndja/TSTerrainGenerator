@@ -799,13 +799,17 @@ namespace TSTerrainGenerator.Core
             if (waterKind == WaterBodyKind.None || shoreDistance <= 0f || shoreBlendCells <= 0)
                 return null;
 
-            float blendScale = Math.Clamp(shoreBlendCells, 1, 10);
+            float blendScale = Math.Clamp(shoreBlendCells, 1, 14);
             float maxBand;
             switch (waterKind)
             {
+                case WaterBodyKind.Sea:
+                    // Wide multi-zone sea beach & coastal dunes (wet foreshore -> wide golden sand beach -> dune scrub)
+                    maxBand = 2.80f + blendScale * 0.56f * (0.68f + patchNoise01 * 0.58f);
+                    break;
                 case WaterBodyKind.Lake:
                 case WaterBodyKind.Natural:
-                    maxBand = 1.25f + blendScale * 0.24f * (0.65f + patchNoise01 * 0.65f);
+                    maxBand = 1.40f + blendScale * 0.30f * (0.65f + patchNoise01 * 0.65f);
                     break;
                 case WaterBodyKind.River:
                     maxBand = 1.10f + blendScale * 0.17f * (0.55f + patchNoise01 * 0.75f);
@@ -818,6 +822,64 @@ namespace TSTerrainGenerator.Core
 
             if (shoreDistance > maxBand)
                 return null;
+
+            // Dedicated multi-zone Sea Coastline beach & dune tile blending (wet surf sand -> wide dry golden sand -> dune transition)
+            if (waterKind == WaterBodyKind.Sea)
+            {
+                if (stepsAboveWater >= 3)
+                {
+                    if (shoreDistance > 2.2f || dither01 > 0.72f)
+                        return null;
+                    switch (biomeId)
+                    {
+                        case BiomeId.Volcanic: return ShoreDarkSlate;
+                        case BiomeId.Aberration: return ShoreAberrationStone;
+                        case BiomeId.Desert: return RoadSlopeSandstone;
+                        default: return microNoise01 < 0.62f ? ShoreRiverRock : ShoreDarkSlate;
+                    }
+                }
+
+                float seaProgress = PerlinNoise2D.Clamp01((shoreDistance - 1.0f) / Math.Max(0.5f, maxBand - 1.0f));
+                float seaProb = seaProgress < 0.58f
+                    ? 0.96f
+                    : (1f - (seaProgress - 0.58f) / 0.42f) * (0.48f + 0.48f * patchNoise01);
+
+                if (dither01 > seaProb)
+                    return null;
+
+                if (biomeId == BiomeId.Volcanic)
+                    return seaProgress < 0.35f ? ShoreDarkSlate : ShoreVolcanicAsh;
+                if (biomeId == BiomeId.Aberration)
+                    return seaProgress < 0.25f && microNoise01 < 0.35f ? ShorePuddleEdge : ShoreAberrationStone;
+                if (biomeId == BiomeId.Swamp)
+                    return seaProgress < 0.32f ? ShoreMarshPuddles : (microNoise01 < 0.55f ? ShoreSandDamp : ShoreWetMudMoss);
+                if (biomeId == BiomeId.Snow)
+                {
+                    if (seaProgress < 0.42f)
+                        return microNoise01 < 0.52f ? ShoreGravelPebble : (microNoise01 < 0.84f ? ShoreRiverRock : ShoreDarkSlate);
+                    return ShoreGravelPebble;
+                }
+                if (biomeId == BiomeId.RockyHighlands)
+                {
+                    if (patchNoise01 > 0.48f && seaProgress < 0.55f)
+                        return microNoise01 < 0.58f ? ShoreSandDamp : ShoreGravelPebble;
+                    return microNoise01 < 0.50f ? ShoreGravelPebble : (microNoise01 < 0.82f ? ShoreRiverRock : ShoreDarkSlate);
+                }
+
+                // Temperate / Tropical / Arid Sea Beach:
+                // 1) Wet swash & foreshore (seaProgress < 0.24): damp golden-brown sand & wave-washed pebbles
+                if (seaProgress < 0.24f)
+                    return microNoise01 < 0.68f ? ShoreSandDamp : (microNoise01 < 0.88f ? ShoreSandSoft : ShoreGravelPebble);
+
+                // 2) Wide dry sandy beach (0.24 .. 0.72): bright soft sand with occasional shell/gravel pockets
+                if (seaProgress < 0.72f)
+                    return microNoise01 < 0.82f ? ShoreSandSoft : ShoreSandDamp;
+
+                // 3) Backshore coastal dunes (0.72 .. 1.0): sand transitioning into sparse dune grass / dry earth
+                if (biomeId == BiomeId.Desert)
+                    return microNoise01 < 0.70f ? ShoreSandSoft : ShoreSandDamp;
+                return microNoise01 < 0.45f ? ShoreSandSoft : (microNoise01 < 0.78f ? ShoreSparseGrass : ShoreSandDamp);
+            }
 
             // Steep elevated banks (> 1 step above water) only get rocky/earthy trim right on the water edge
             if (stepsAboveWater >= 2)
@@ -988,10 +1050,12 @@ namespace TSTerrainGenerator.Core
                 case BiomeId.Jungle:
                     if (depth == 1)
                     {
-                        if (waterKind == WaterBodyKind.Lake || waterKind == WaterBodyKind.Natural)
-                            return microNoise01 < 0.55f ? ShoreSandDamp : ShoreWetMudMoss;
+                        if (waterKind == WaterBodyKind.Sea || waterKind == WaterBodyKind.Lake || waterKind == WaterBodyKind.Natural)
+                            return microNoise01 < 0.65f ? ShoreSandSoft : ShoreSandDamp;
                         return microNoise01 < 0.52f ? ShoreWetMudMoss : ShoreGravelPebble;
                     }
+                    if (waterKind == WaterBodyKind.Sea)
+                        return depth == 2 ? ShoreSandDamp : ShoreGravelPebble;
                     return microNoise01 < 0.58f ? ShoreWetMudMoss : ShoreGravelPebble;
 
                 case BiomeId.Desert:
@@ -1006,6 +1070,14 @@ namespace TSTerrainGenerator.Core
 
                 case BiomeId.Grassland:
                 default:
+                    if (waterKind == WaterBodyKind.Sea)
+                    {
+                        if (depth == 1)
+                            return microNoise01 < 0.72f ? ShoreSandSoft : ShoreSandDamp;
+                        if (depth == 2)
+                            return microNoise01 < 0.62f ? ShoreSandDamp : ShoreGravelPebble;
+                        return microNoise01 < 0.52f ? ShoreGravelPebble : ShoreDarkSlate;
+                    }
                     if (depth == 1)
                     {
                         if (waterKind == WaterBodyKind.Stream)

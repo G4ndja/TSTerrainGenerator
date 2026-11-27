@@ -117,6 +117,8 @@ namespace TSTerrainGenerator.UI
         private LabeledSliderControl _roadMeanderSlider;
         private StyledButton _roadSmoothProfileToggleBtn;
         private StyledButton _roadBridgesToggleBtn;
+        private GameObject _bridgeStyleRowGo;
+        private readonly Dictionary<BridgeStyle, StyledButton> _bridgeStyleButtons = new Dictionary<BridgeStyle, StyledButton>();
 
         // Tab 4: Biome Details / Props (Medieval Fantasy trees, flora, rocks, debris)
         private StyledButton _enablePropsToggleBtn;
@@ -724,12 +726,12 @@ namespace TSTerrainGenerator.UI
                 true);
             UiFactory.FixSize(randSeedBtn.GameObject, 102f, 24f);
 
-            // Quick size presets up to 128x128 (256x256 1x1)
+            // Quick size presets up to 256x256 2x2 cells (= 512x512 standard 1x1 tiles!)
             var sizePresetsRow = UiFactory.CreateRect("SizePresetsRow", sizeCard);
             UiFactory.AddHorizontalLayout(sizePresetsRow.gameObject, 3f, null, TextAnchor.MiddleLeft, true, false);
             UiFactory.FixHeight(sizePresetsRow.gameObject, 22f);
 
-            int[] presetSizes = { 16, 32, 64, 96, 128 };
+            int[] presetSizes = { 32, 64, 128, 192, 256 };
             for (int i = 0; i < presetSizes.Length; i++)
             {
                 int sz = presetSizes[i];
@@ -1218,18 +1220,24 @@ namespace TSTerrainGenerator.UI
             UiFactory.AddHorizontalLayout(presetRow2.gameObject, 4f, null, TextAnchor.MiddleLeft, true, false);
             UiFactory.FixHeight(presetRow2.gameObject, 24f);
 
+            var presetRow3 = UiFactory.CreateRect("WaterPresetRow3", presetCard);
+            UiFactory.AddHorizontalLayout(presetRow3.gameObject, 4f, null, TextAnchor.MiddleLeft, true, false);
+            UiFactory.FixHeight(presetRow3.gameObject, 24f);
+
             AutoWaterPreset[] waterPresets =
             {
                 AutoWaterPreset.None,
                 AutoWaterPreset.ThroughRiver,
                 AutoWaterPreset.RiverAndTributaries,
-                AutoWaterPreset.Lakeland
+                AutoWaterPreset.Lakeland,
+                AutoWaterPreset.GreatLake,
+                AutoWaterPreset.SeaCoast
             };
 
             for (int i = 0; i < waterPresets.Length; i++)
             {
                 AutoWaterPreset wp = waterPresets[i];
-                Transform rowParent = i < 2 ? presetRow1 : presetRow2;
+                Transform rowParent = i < 2 ? presetRow1 : (i < 4 ? presetRow2 : presetRow3);
                 var btn = UiFactory.CreateButton(
                     rowParent,
                     TerrainGenSettings.GetWaterPresetNameRu(wp),
@@ -1239,6 +1247,10 @@ namespace TSTerrainGenerator.UI
                     () =>
                     {
                         _settings.WaterPreset = wp;
+                        if (wp == AutoWaterPreset.SeaCoast && _settings.ShoreBlendCells < 9)
+                            _settings.ShoreBlendCells = 9;
+                        else if (wp == AutoWaterPreset.GreatLake && _settings.ShoreBlendCells < 7)
+                            _settings.ShoreBlendCells = 7;
                         SyncControlsFromSettings();
                         OnSettingsMutated(immediate: true);
                     },
@@ -1291,14 +1303,14 @@ namespace TSTerrainGenerator.UI
 
             var valleyHint = UiFactory.CreateLabel(
                 dirGroupRt,
-                "Реки ищут самые низкие седловины, огибают холмы стороной и прорезают плавную долину без подъёма в гору.",
+                "Реки огибают холмы по низинам. Большое озеро и море всегда располагаются на краю карты с широким берегом и устьем реки.",
                 10f,
                 UiTheme.TextSecondary,
                 false,
                 TextAlignmentOptions.TopLeft,
                 true,
                 "ValleyRoutingHint");
-            UiFactory.FixHeight(valleyHint.gameObject, 28f);
+            UiFactory.FixHeight(valleyHint.gameObject, 30f);
 
             // Card 2: Channel Width, Shoreline Valley Width & Beach/Gravel Tile Blending
             var shoreCard = UiFactory.CreateCard(parent, UiTheme.CardBg, 4f, new RectOffset(8, 8, 6, 6), "ShorelineTuningCard");
@@ -1327,9 +1339,9 @@ namespace TSTerrainGenerator.UI
 
             _shoreBlendSlider = UiFactory.CreateLabeledSlider(
                 shoreCard,
-                "Ширина пологого берега и долины",
+                "Ширина пологого берега / пляжа и дюн",
                 1f,
-                10f,
+                14f,
                 _settings.ShoreBlendCells,
                 true,
                 v =>
@@ -1648,9 +1660,9 @@ namespace TSTerrainGenerator.UI
 
             _roadBridgesToggleBtn = UiFactory.CreateButton(
                 tuningCard,
-                "[ ] Насыпь/мост через воду",
-                UiTheme.BtnSubtle,
-                UiTheme.TextSecondary,
+                "[✓] Процедурные 3D-мосты через реки и ручьи",
+                UiTheme.BtnActiveTab,
+                UiTheme.Gold,
                 11f,
                 () =>
                 {
@@ -1662,6 +1674,34 @@ namespace TSTerrainGenerator.UI
                 TextAlignmentOptions.MidlineLeft,
                 "RoadBridgesToggleBtn");
             UiFactory.FixHeight(_roadBridgesToggleBtn.GameObject, 24f);
+
+            var bridgeStyleRow = UiFactory.CreateRect("BridgeStyleRow", tuningCard);
+            _bridgeStyleRowGo = bridgeStyleRow.gameObject;
+            UiFactory.AddHorizontalLayout(_bridgeStyleRowGo, 4f, null, TextAnchor.MiddleLeft, true, false);
+            UiFactory.FixHeight(_bridgeStyleRowGo, 22f);
+
+            BridgeStyle[] bStyles = { BridgeStyle.AutoByRoad, BridgeStyle.Wooden, BridgeStyle.Stone };
+            for (int i = 0; i < bStyles.Length; i++)
+            {
+                BridgeStyle bs = bStyles[i];
+                var btn = UiFactory.CreateButton(
+                    bridgeStyleRow,
+                    TerrainGenSettings.GetBridgeStyleNameRu(bs),
+                    UiTheme.BtnSubtle,
+                    UiTheme.TextPrimary,
+                    10f,
+                    () =>
+                    {
+                        _settings.RoadBridgeStyle = bs;
+                        SyncControlsFromSettings();
+                        OnSettingsMutated(immediate: true);
+                    },
+                    true,
+                    TextAlignmentOptions.Center,
+                    $"BridgeStyleBtn_{bs}");
+                UiFactory.SetLayout(btn.GameObject, flexibleWidth: 1f, minHeight: 22f, preferredHeight: 22f, flexibleHeight: 0f);
+                _bridgeStyleButtons[bs] = btn;
+            }
         }
 
         private void BuildDetailsTabContent(RectTransform parent)
@@ -2553,10 +2593,16 @@ namespace TSTerrainGenerator.UI
             if (_roadBridgesToggleBtn != null)
             {
                 _roadBridgesToggleBtn.Label.text = _settings.RoadAllowBridgesOverWater
-                    ? "[✓] Насыпь/мост через воду (прокладка поверх воды)"
-                    : "[ ] Насыпь/мост через воду (обходить воду)";
+                    ? "[✓] Процедурные 3D-мосты через реки и ручьи"
+                    : "[ ] Мосты выключены (дороги обходят воду)";
                 HighlightToggleBtn(_roadBridgesToggleBtn, _settings.RoadAllowBridgesOverWater);
             }
+
+            if (_bridgeStyleRowGo != null)
+                _bridgeStyleRowGo.SetActive(_settings.RoadAllowBridgesOverWater);
+
+            foreach (var kv in _bridgeStyleButtons)
+                HighlightToggleBtn(kv.Value, kv.Key == _settings.RoadBridgeStyle);
         }
 
         private void SyncDetailsControls()
@@ -2796,7 +2842,8 @@ namespace TSTerrainGenerator.UI
             else
             {
                 _previewDirty = true;
-                _nextPreviewRebuildTime = Time.unscaledTime + 0.04f;
+                float delay = (_settings.GridWidth2x2 * _settings.GridDepth2x2 > 20000) ? 0.11f : 0.04f;
+                _nextPreviewRebuildTime = Time.unscaledTime + delay;
             }
         }
 
@@ -2865,9 +2912,9 @@ namespace TSTerrainGenerator.UI
 
             var r = _currentResult;
             int totalObjects = r.TotalPlaceableCount;
-            string totalColorHex = totalObjects > 30000
+            string totalColorHex = totalObjects > 95000
                 ? "#F45C5C"
-                : (totalObjects > 15000 ? "#F2B146" : "#F0F2F8");
+                : (totalObjects > 45000 ? "#F2B146" : "#F0F2F8");
 
             if (_statsSummaryLabel != null)
             {

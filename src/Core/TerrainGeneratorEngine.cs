@@ -26,10 +26,14 @@ namespace TSTerrainGenerator.Core
         public byte BedRotationCode;
         public bool IsShoreline;
         public float ShoreDistance;
+        public WaterBodyKind NearestWaterKind;
         public int ColumnStackCount;
         public bool IsRoad;
         public bool IsManualRoad;
         public bool IsRoadShoulder;
+        public bool IsBridge;
+        public bool IsStoneBridge;
+        public int BridgeWaterStep;
         public float RoadDistance;
         public float RoadCutDepth;
         public float RoadFillHeight;
@@ -73,6 +77,7 @@ namespace TSTerrainGenerator.Core
         public int WaterCellCount { get; set; }
         public int ManualWaterCellCount { get; set; }
         public int RoadCellCount { get; set; }
+        public int BridgeCellCount { get; set; }
         public int TotalPropCount { get; set; }
         public int TreePropCount { get; set; }
         public int GrassPropCount { get; set; }
@@ -161,6 +166,9 @@ namespace TSTerrainGenerator.Core
                                 case WaterBodyKind.Lake:
                                     heightCol = new RgbColor(30, 96, 174);
                                     break;
+                                case WaterBodyKind.Sea:
+                                    heightCol = new RgbColor(20, 78, 158);
+                                    break;
                                 default:
                                     heightCol = new RgbColor(46, 118, 192);
                                     break;
@@ -171,7 +179,14 @@ namespace TSTerrainGenerator.Core
                             heightCol = new RgbColor(v, v, (byte)Math.Min(255, v + 10));
                         }
 
-                        if (cell.IsRoad)
+                        if (cell.IsBridge)
+                        {
+                            RgbColor bridgeTint = cell.IsStoneBridge
+                                ? new RgbColor(220, 224, 236)
+                                : new RgbColor(232, 168, 92);
+                            pixels[idx] = RgbColor.Lerp(new RgbColor(42, 132, 220), bridgeTint, isRoadBorder ? 0.85f : 0.68f);
+                        }
+                        else if (cell.IsRoad)
                         {
                             var mat = RoadCatalog.GetMaterial(cell.RoadMaterial);
                             RgbColor roadTint = isRoadBorder ? mat.BorderColor : new RgbColor(236, 188, 102);
@@ -214,7 +229,18 @@ namespace TSTerrainGenerator.Core
                     }
 
                     RgbColor baseCol;
-                    if (cell.IsRoad)
+                    if (cell.IsBridge)
+                    {
+                        baseCol = cell.RoadTile != null
+                            ? cell.RoadTile.PreviewColor
+                            : (cell.IsStoneBridge ? new RgbColor(176, 182, 194) : new RgbColor(146, 104, 64));
+                        if (isRoadBorder)
+                        {
+                            RgbColor railCol = cell.IsStoneBridge ? new RgbColor(92, 98, 112) : new RgbColor(86, 56, 32);
+                            baseCol = RgbColor.Lerp(baseCol, railCol, 0.45f);
+                        }
+                    }
+                    else if (cell.IsRoad)
                     {
                         var mat = RoadCatalog.GetMaterial(cell.RoadMaterial);
                         baseCol = cell.RoadTile != null ? cell.RoadTile.PreviewColor : mat.PreviewColor;
@@ -225,7 +251,18 @@ namespace TSTerrainGenerator.Core
                     {
                         float h = (cell.ElevationStep - MinElevationStep) / (float)stepSpan;
                         RgbColor waterCol = GetWaterPreviewColor(cell.WaterKind, h);
-                        if (cell.WaterDepthSteps == 1)
+                        if (cell.WaterKind == WaterBodyKind.Sea)
+                        {
+                            if (cell.WaterDepthSteps == 1)
+                                waterCol = RgbColor.Lerp(waterCol, new RgbColor(92, 210, 232), isWaterShoreEdge ? 0.46f : 0.28f);
+                            else if (cell.WaterDepthSteps == 2)
+                                waterCol = RgbColor.Lerp(waterCol, new RgbColor(52, 162, 214), 0.22f);
+                            else if (cell.WaterDepthSteps >= 4)
+                                waterCol = waterCol.Scale(0.76f);
+                            else
+                                waterCol = waterCol.Scale(0.88f);
+                        }
+                        else if (cell.WaterDepthSteps == 1)
                             waterCol = RgbColor.Lerp(waterCol, new RgbColor(116, 204, 242), isWaterShoreEdge ? 0.28f : 0.14f);
                         else if (cell.WaterDepthSteps >= 3)
                             waterCol = waterCol.Scale(0.84f);
@@ -281,6 +318,8 @@ namespace TSTerrainGenerator.Core
                     return RgbColor.Lerp(new RgbColor(42, 132, 220), new RgbColor(64, 156, 236), elevNorm01 * 0.45f);
                 case WaterBodyKind.Lake:
                     return new RgbColor(32, 98, 178);
+                case WaterBodyKind.Sea:
+                    return new RgbColor(24, 86, 168);
                 case WaterBodyKind.Natural:
                 default:
                     return BiomeCatalog.WaterTile2x2.PreviewColor;
@@ -377,7 +416,7 @@ namespace TSTerrainGenerator.Core
 
             int maxAllowedStep = Math.Max(settings.MaxElevationSteps, hydro.MaxWaterStep);
             if (hasRoads)
-                maxAllowedStep = Math.Max(maxAllowedStep, Math.Max(settings.MaxElevationSteps, 0) + Math.Max(0, settings.RoadElevationOffsetSteps) + 2);
+                maxAllowedStep = Math.Max(maxAllowedStep, Math.Max(settings.MaxElevationSteps, hydro.MaxWaterStep) + Math.Max(0, settings.RoadElevationOffsetSteps) + 3);
             maxAllowedStep = Math.Min(36, Math.Max(0, maxAllowedStep));
 
             int minStep = int.MaxValue;
@@ -409,11 +448,27 @@ namespace TSTerrainGenerator.Core
                         : 0;
 
                     bool isWater = false;
+                    bool isBridge = false;
+                    bool isStoneBridge = false;
+                    int bridgeWaterStep = 0;
                     bool cellManualWater = false;
                     WaterBodyKind cellWaterKind = WaterBodyKind.None;
                     float shoreDist = hydro.ShoreDistance[gx, gz];
+                    WaterBodyKind nearestWaterKind = hydro.NearestWaterKind[gx, gz];
 
-                    if (!isRoad)
+                    if (isRoad && !hydro.ForcedDry[gx, gz] && hydro.IsWater[gx, gz])
+                    {
+                        isBridge = true;
+                        isStoneBridge = RoadCatalog.ResolveBridgeIsStone(
+                            settings.RoadBridgeStyle,
+                            settings.RoadType,
+                            settings.RoadMaterial);
+                        bridgeWaterStep = Math.Clamp((int)Math.Round(hydro.StepFloat[gx, gz]), 0, maxAllowedStep);
+                        cellWaterKind = hydro.WaterKind[gx, gz];
+                        int minDeckClearance = cellWaterKind == WaterBodyKind.Stream ? 1 : 2;
+                        step = Math.Clamp(Math.Max(step, bridgeWaterStep + minDeckClearance), 0, 36);
+                    }
+                    else if (!isRoad)
                     {
                         if (hydro.ForcedDry[gx, gz])
                         {
@@ -494,7 +549,28 @@ namespace TSTerrainGenerator.Core
                         tileMicroNoise.Sample01(gx * 0.42f, gz * 0.42f) * 0.65f +
                         PerlinNoise2D.Hash01(settings.Seed, gx, gz, 11) * 0.35f);
 
-                    if (isRoad)
+                    if (isBridge)
+                    {
+                        int mask4 = ComputeRoadNeighborMask4(roadNet.IsRoad, gx, gz, w, d);
+                        roadTile = RoadCatalog.SelectBridgeDeckTile(
+                            isStoneBridge,
+                            settings.RoadMaterial,
+                            mask4,
+                            settings.Seed,
+                            gx,
+                            gz,
+                            settings.RandomizeTileRotation,
+                            out rotCode);
+                        topTile = roadTile.AsSurfaceTileDef;
+
+                        waterDepthSteps = Math.Max(1, hydro.WaterDepthSteps[gx, gz]);
+                        waterBedStep = bridgeWaterStep - waterDepthSteps;
+                        bedTile = BiomeCatalog.SelectUnderwaterBedTile(resolvedBiome, cellWaterKind, waterDepthSteps, micro01);
+                        bedRotCode = settings.RandomizeTileRotation
+                            ? PerlinNoise2D.HashRotation90Code(settings.Seed, gx, gz, 67)
+                            : (byte)0;
+                    }
+                    else if (isRoad)
                     {
                         int mask4 = ComputeRoadNeighborMask4(roadNet.IsRoad, gx, gz, w, d);
                         roadTile = RoadCatalog.SelectRoadTile(
@@ -524,7 +600,7 @@ namespace TSTerrainGenerator.Core
                     else
                     {
                         SurfaceTile2x2Def candidateShore = null;
-                        if (settings.BlendShorelineTiles && shoreDist <= 4.2f)
+                        if (settings.BlendShorelineTiles && shoreDist <= (nearestWaterKind == WaterBodyKind.Sea ? 12.5f : 6.2f))
                         {
                             float patch01 = shoreTileNoise.SampleFbm01(gx, gz, 7.5f, 2, 0.5f, 2.0f);
                             float dither01 = PerlinNoise2D.Clamp01(
@@ -605,15 +681,19 @@ namespace TSTerrainGenerator.Core
                         WaterKind = cellWaterKind,
                         WaterDepthSteps = waterDepthSteps,
                         WaterBedStep = waterBedStep,
-                        WaterInwardDistance = isWater ? hydro.InwardWaterDistance[gx, gz] : 0f,
+                        WaterInwardDistance = (isWater || isBridge) ? hydro.InwardWaterDistance[gx, gz] : 0f,
                         BedTile = bedTile,
                         BedRotationCode = bedRotCode,
-                        IsShoreline = isShorelineTile || (!isWater && shoreDist <= 1.45f),
-                        ShoreDistance = isWater ? 0f : shoreDist,
+                        IsShoreline = isShorelineTile || (!isWater && !isBridge && shoreDist <= 1.45f),
+                        ShoreDistance = (isWater || isBridge) ? 0f : shoreDist,
+                        NearestWaterKind = nearestWaterKind,
                         ColumnStackCount = 1,
                         IsRoad = isRoad,
                         IsManualRoad = isManualRoad,
                         IsRoadShoulder = isRoadShoulder,
+                        IsBridge = isBridge,
+                        IsStoneBridge = isStoneBridge,
+                        BridgeWaterStep = bridgeWaterStep,
                         RoadDistance = roadDist,
                         RoadCutDepth = roadCutDepth,
                         RoadFillHeight = roadFillHeight,
@@ -628,6 +708,8 @@ namespace TSTerrainGenerator.Core
 
                     if (isRoad)
                         result.RoadCellCount++;
+                    if (isBridge)
+                        result.BridgeCellCount++;
 
                     if (isWater)
                     {
@@ -652,7 +734,7 @@ namespace TSTerrainGenerator.Core
 
             // Ensure non-negative vertical headroom for underwater riverbeds/lakebeds (e.g. when water sits at Step 0 or 1).
             // Shifting all cells uniformly adds ZERO extra slabs to dry plains while guaranteeing true multi-step underwater beds.
-            if (result.WaterCellCount > 0)
+            if (result.WaterCellCount > 0 || result.BridgeCellCount > 0)
             {
                 int minFloorStep = int.MaxValue;
                 for (int gz = 0; gz < d; gz++)
@@ -660,7 +742,7 @@ namespace TSTerrainGenerator.Core
                     for (int gx = 0; gx < w; gx++)
                     {
                         ref TerrainCell2x2 c = ref result.Cells[gx, gz];
-                        int floor = c.IsWater ? c.WaterBedStep : c.ElevationStep;
+                        int floor = (c.IsWater || c.IsBridge) ? c.WaterBedStep : c.ElevationStep;
                         if (floor < minFloorStep)
                             minFloorStep = floor;
                     }
@@ -676,6 +758,7 @@ namespace TSTerrainGenerator.Core
                             ref TerrainCell2x2 c = ref result.Cells[gx, gz];
                             c.ElevationStep += lift;
                             c.WaterBedStep += lift;
+                            c.BridgeWaterStep += lift;
                             c.WorldY = c.ElevationStep * TerrainGenerationResult.TileStepHeightUnits;
                         }
                     }
@@ -698,13 +781,14 @@ namespace TSTerrainGenerator.Core
                     float relX = gx * TerrainGenerationResult.TileFootprintUnits;
                     float relZ = gz * TerrainGenerationResult.TileFootprintUnits;
 
-                    if (cell.IsWater)
+                    if (cell.IsWater || cell.IsBridge)
                     {
                         // 1. Place solid underwater bed slab(s) (sand/gravel/mud/river-slate) at WaterBedStep,
                         // adding under-support ONLY where an adjacent bed cell steps deeper.
+                        int waterSurfaceStep = cell.IsBridge ? cell.BridgeWaterStep : cell.ElevationStep;
                         int bedTop = Math.Max(0, cell.WaterBedStep);
                         int bedBottom = bedTop;
-                        int minAdjWaterSurface = cell.ElevationStep;
+                        int minAdjWaterSurface = waterSurfaceStep;
 
                         if (settings.FillVerticalGaps)
                         {
@@ -720,12 +804,16 @@ namespace TSTerrainGenerator.Core
                                     if ((uint)nx >= (uint)w) continue;
 
                                     ref TerrainCell2x2 nb = ref result.Cells[nx, nz];
-                                    int nbFloor = nb.IsWater ? Math.Max(0, nb.WaterBedStep) : nb.ElevationStep;
+                                    int nbFloor = (nb.IsWater || nb.IsBridge) ? Math.Max(0, nb.WaterBedStep) : nb.ElevationStep;
                                     if (nbFloor < minBedNeighbor)
                                         minBedNeighbor = nbFloor;
 
-                                    if (nb.IsWater && nb.ElevationStep < minAdjWaterSurface)
-                                        minAdjWaterSurface = nb.ElevationStep;
+                                    if (nb.IsWater || nb.IsBridge)
+                                    {
+                                        int nbWaterSurf = nb.IsBridge ? nb.BridgeWaterStep : nb.ElevationStep;
+                                        if (nbWaterSurf < minAdjWaterSurface)
+                                            minAdjWaterSurface = nbWaterSurf;
+                                    }
                                 }
                             }
 
@@ -756,19 +844,23 @@ namespace TSTerrainGenerator.Core
                         }
                         uniqueGuids.Add(bedTileDef.Guid);
 
-                        // 2. Place translucent water surface tile at ElevationStep (and seal waterfall face if cascading)
-                        int waterTop = cell.ElevationStep;
+                        // 2. Place translucent water surface tile at waterSurfaceStep (flowing uninterrupted under bridges too!)
+                        int waterTop = waterSurfaceStep;
                         int waterBottom = settings.FillVerticalGaps
                             ? Math.Max(bedTop + 1, minAdjWaterSurface)
                             : waterTop;
                         if (waterBottom > waterTop)
                             waterBottom = waterTop;
 
+                        byte waterRot = settings.RandomizeTileRotation
+                            ? PerlinNoise2D.HashRotation90Code(settings.Seed, gx, gz, 23)
+                            : (byte)0;
+
                         for (int s = waterBottom; s <= waterTop; s++)
                         {
                             result.PlacedTiles.Add(new PlacedTile2x2
                             {
-                                TileGuid = cell.TopTile.Guid,
+                                TileGuid = BiomeCatalog.WaterTile2x2.Guid,
                                 Biome = cell.ResolvedBiome,
                                 GridX = gx,
                                 GridZ = gz,
@@ -776,11 +868,66 @@ namespace TSTerrainGenerator.Core
                                 RelX = relX,
                                 RelY = s * TerrainGenerationResult.TileStepHeightUnits,
                                 RelZ = relZ,
-                                RotationCode = cell.RotationCode
+                                RotationCode = cell.IsBridge ? waterRot : cell.RotationCode
                             });
                             stackCount++;
                         }
-                        uniqueGuids.Add(cell.TopTile.Guid);
+                        uniqueGuids.Add(BiomeCatalog.WaterTile2x2.Guid);
+
+                        // 3. For 3D Bridges: span the wooden/stone bridge deck cleanly at cell.ElevationStep
+                        //    above the open water channel (NO solid dam blocks between waterTop and deckStep!).
+                        if (cell.IsBridge && cell.RoadTile != null)
+                        {
+                            int deckStep = Math.Max(waterTop + 1, cell.ElevationStep);
+                            float deckBaseY = deckStep * TerrainGenerationResult.TileStepHeightUnits;
+
+                            if (cell.RoadTile.IsHalfThickness)
+                            {
+                                result.PlacedTiles.Add(new PlacedTile2x2
+                                {
+                                    TileGuid = cell.RoadTile.Guid,
+                                    Biome = cell.ResolvedBiome,
+                                    GridX = gx,
+                                    GridZ = gz,
+                                    ElevationStep = deckStep,
+                                    RelX = relX,
+                                    RelY = deckBaseY,
+                                    RelZ = relZ,
+                                    RotationCode = cell.RotationCode
+                                });
+                                result.PlacedTiles.Add(new PlacedTile2x2
+                                {
+                                    TileGuid = cell.RoadTile.Guid,
+                                    Biome = cell.ResolvedBiome,
+                                    GridX = gx,
+                                    GridZ = gz,
+                                    ElevationStep = deckStep,
+                                    RelX = relX,
+                                    RelY = deckBaseY + 0.25f,
+                                    RelZ = relZ,
+                                    RotationCode = cell.RotationCode
+                                });
+                                stackCount += 2;
+                            }
+                            else
+                            {
+                                result.PlacedTiles.Add(new PlacedTile2x2
+                                {
+                                    TileGuid = cell.RoadTile.Guid,
+                                    Biome = cell.ResolvedBiome,
+                                    GridX = gx,
+                                    GridZ = gz,
+                                    ElevationStep = deckStep,
+                                    RelX = relX,
+                                    RelY = deckBaseY,
+                                    RelZ = relZ,
+                                    RotationCode = cell.RotationCode
+                                });
+                                stackCount++;
+                            }
+                            uniqueGuids.Add(cell.RoadTile.Guid);
+                        }
+
                         cell.ColumnStackCount = stackCount;
                         continue;
                     }
@@ -810,8 +957,9 @@ namespace TSTerrainGenerator.Core
                                     continue;
 
                                 ref TerrainCell2x2 nb = ref result.Cells[nx, nz];
-                                if (nb.IsWater)
+                                if (nb.IsWater || nb.IsBridge)
                                 {
+                                    // Also seal solid stone abutment walls on dry banks bordering an open-air bridge span!
                                     int nbBed = Math.Max(0, nb.WaterBedStep);
                                     if (nbBed < minWaterBedNeighborStep)
                                         minWaterBedNeighborStep = nbBed;
@@ -1030,7 +1178,9 @@ namespace TSTerrainGenerator.Core
                                 continue;
 
                             ref TerrainCell2x2 nb = ref result.Cells[nx, nz];
-                            if (nb.IsRoad)
+                            if (nb.IsBridge)
+                                touchesOtherWater = true; // Water flows continuously underneath bridges!
+                            else if (nb.IsRoad)
                                 touchesRoad = true;
 
                             if (!nb.IsWater)

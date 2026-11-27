@@ -402,27 +402,27 @@ namespace TSTerrainGenerator.Core
                     }
 
                     // Water body & shoreline buffer avoidance:
-                    // - Preserves beaches/reeds around lakes & alongside rivers
-                    // - Crosses narrow streams/rivers perpendicularly when bridges are enabled, avoiding wide lake interiors
+                    // - Preserves beaches/reeds around lakes, seas & alongside rivers
+                    // - Crosses narrow streams/rivers perpendicularly via 3D bridges when enabled, strictly avoiding wide lakes/seas
                     byte wr = waterRing[gx, gz];
                     if (wr == 0)
                     {
                         if (settings.RoadAllowBridgesOverWater)
-                            cost += adjWaterCount >= 7 ? 165.0f : 34.0f;
+                            cost += adjWaterCount >= 6 ? 380.0f : 48.0f;
                         else
-                            cost += 650.0f;
+                            cost += 680.0f;
                     }
                     else if (wr == 1)
                     {
-                        cost += settings.RoadAllowBridgesOverWater ? 9.5f : 24.0f;
+                        cost += settings.RoadAllowBridgesOverWater ? 11.5f : 26.0f;
                     }
                     else if (wr == 2)
                     {
-                        cost += settings.RoadAllowBridgesOverWater ? 3.0f : 6.5f;
+                        cost += settings.RoadAllowBridgesOverWater ? 3.6f : 7.0f;
                     }
                     else if (wr == 3 && !settings.RoadAllowBridgesOverWater)
                     {
-                        cost += 1.6f;
+                        cost += 1.8f;
                     }
 
                     if (nearEdgeZ || gx == 0 || gx == w - 1)
@@ -440,11 +440,22 @@ namespace TSTerrainGenerator.Core
             var heap = new MinHeap(Math.Min(4096, total));
             int stamp = 0;
 
+            bool westFlooded = IsBorderMostlyWater(BorderSide.West, waterMask, w, d);
+            bool eastFlooded = IsBorderMostlyWater(BorderSide.East, waterMask, w, d);
+            bool southFlooded = IsBorderMostlyWater(BorderSide.South, waterMask, w, d);
+            bool northFlooded = IsBorderMostlyWater(BorderSide.North, waterMask, w, d);
+
             switch (settings.AutoRoadLayout)
             {
                 case AutoRoadLayout.SingleThroughRoad:
                 {
                     bool horizontal = w > d || (w == d && (settings.Seed & 1) == 0);
+                    // On SeaCoast / GreatLake maps where one edge is open water, run a scenic coastal highway parallel to the shore!
+                    if (horizontal && (westFlooded || eastFlooded) && !southFlooded && !northFlooded)
+                        horizontal = false;
+                    else if (!horizontal && (southFlooded || northFlooded) && !westFlooded && !eastFlooded)
+                        horizontal = true;
+
                     if (horizontal)
                     {
                         var start = PickBestBorderPoint(BorderSide.West, normHeight, macroStep, localMaxGrad, waterMask, settings, 11);
@@ -463,28 +474,45 @@ namespace TSTerrainGenerator.Core
                 case AutoRoadLayout.Crossroads:
                 {
                     var hub = PickCentralHub(normHeight, macroStep, localMaxGrad, waterMask, settings, w, d);
-                    var west = PickBestBorderPoint(BorderSide.West, normHeight, macroStep, localMaxGrad, waterMask, settings, 17);
-                    var east = PickBestBorderPoint(BorderSide.East, normHeight, macroStep, localMaxGrad, waterMask, settings, 37);
-                    var south = PickBestBorderPoint(BorderSide.South, normHeight, macroStep, localMaxGrad, waterMask, settings, 53);
-                    var north = PickBestBorderPoint(BorderSide.North, normHeight, macroStep, localMaxGrad, waterMask, settings, 71);
+                    BorderSide[] sides = { BorderSide.West, BorderSide.East, BorderSide.South, BorderSide.North };
+                    bool[] sideFlooded = { westFlooded, eastFlooded, southFlooded, northFlooded };
+                    int[] salts = { 17, 37, 53, 71 };
 
-                    RunAStarSegment(west, hub, stepField, macroStep, cellCost, waterMask, effAvoid, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
-                    RunAStarSegment(hub, east, stepField, macroStep, cellCost, waterMask, effAvoid, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
-                    RunAStarSegment(south, hub, stepField, macroStep, cellCost, waterMask, effAvoid, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
-                    RunAStarSegment(hub, north, stepField, macroStep, cellCost, waterMask, effAvoid, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
+                    for (int i = 0; i < 4; i++)
+                    {
+                        GridPoint target = sideFlooded[i]
+                            ? PickDryCoastalLanding(sides[i], hub, normHeight, localMaxGrad, waterMask, settings, w, d)
+                            : PickBestBorderPoint(sides[i], normHeight, macroStep, localMaxGrad, waterMask, settings, salts[i]);
+                        RunAStarSegment(hub, target, stepField, macroStep, cellCost, waterMask, effAvoid, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
+                    }
                     break;
                 }
 
                 case AutoRoadLayout.ForkThreeWay:
                 {
                     var hub = PickCentralHub(normHeight, macroStep, localMaxGrad, waterMask, settings, w, d);
-                    int omittedSide = ((settings.Seed % 4) + 4) % 4;
                     BorderSide[] sides = { BorderSide.West, BorderSide.North, BorderSide.East, BorderSide.South };
+                    bool[] sideFlooded = { westFlooded, northFlooded, eastFlooded, southFlooded };
+
+                    int omittedSide = -1;
+                    for (int i = 0; i < 4; i++)
+                    {
+                        if (sideFlooded[i])
+                        {
+                            omittedSide = i;
+                            break;
+                        }
+                    }
+                    if (omittedSide < 0)
+                        omittedSide = ((settings.Seed % 4) + 4) % 4;
+
                     for (int i = 0; i < 4; i++)
                     {
                         if (i == omittedSide)
                             continue;
-                        var anchor = PickBestBorderPoint(sides[i], normHeight, macroStep, localMaxGrad, waterMask, settings, 19 + i * 23);
+                        GridPoint anchor = sideFlooded[i]
+                            ? PickDryCoastalLanding(sides[i], hub, normHeight, localMaxGrad, waterMask, settings, w, d)
+                            : PickBestBorderPoint(sides[i], normHeight, macroStep, localMaxGrad, waterMask, settings, 19 + i * 23);
                         RunAStarSegment(anchor, hub, stepField, macroStep, cellCost, waterMask, effAvoid, w, d, gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, centerline);
                     }
                     break;
@@ -493,6 +521,14 @@ namespace TSTerrainGenerator.Core
                 case AutoRoadLayout.WindingValleyPath:
                 {
                     bool flipDiag = (settings.Seed & 1) != 0;
+                    BorderSide startSide = BorderSide.West;
+                    BorderSide endSide = BorderSide.East;
+                    if ((westFlooded || eastFlooded) && !southFlooded && !northFlooded)
+                    {
+                        startSide = BorderSide.South;
+                        endSide = BorderSide.North;
+                    }
+
                     GridPoint start;
                     GridPoint end;
                     GridPoint wp1;
@@ -500,15 +536,15 @@ namespace TSTerrainGenerator.Core
 
                     if (!flipDiag)
                     {
-                        start = PickCornerBorderPoint(BorderSide.West, 0.12f, 0.44f, normHeight, macroStep, localMaxGrad, waterMask, settings, 41);
-                        end = PickCornerBorderPoint(BorderSide.East, 0.56f, 0.88f, normHeight, macroStep, localMaxGrad, waterMask, settings, 67);
+                        start = PickCornerBorderPoint(startSide, 0.12f, 0.44f, normHeight, macroStep, localMaxGrad, waterMask, settings, 41);
+                        end = PickCornerBorderPoint(endSide, 0.56f, 0.88f, normHeight, macroStep, localMaxGrad, waterMask, settings, 67);
                         wp1 = PickRegionValleyPoint(0.24f, 0.46f, 0.52f, 0.84f, normHeight, macroStep, localMaxGrad, waterMask, settings, w, d);
                         wp2 = PickRegionValleyPoint(0.54f, 0.76f, 0.16f, 0.48f, normHeight, macroStep, localMaxGrad, waterMask, settings, w, d);
                     }
                     else
                     {
-                        start = PickCornerBorderPoint(BorderSide.West, 0.56f, 0.88f, normHeight, macroStep, localMaxGrad, waterMask, settings, 43);
-                        end = PickCornerBorderPoint(BorderSide.East, 0.12f, 0.44f, normHeight, macroStep, localMaxGrad, waterMask, settings, 73);
+                        start = PickCornerBorderPoint(startSide, 0.56f, 0.88f, normHeight, macroStep, localMaxGrad, waterMask, settings, 43);
+                        end = PickCornerBorderPoint(endSide, 0.12f, 0.44f, normHeight, macroStep, localMaxGrad, waterMask, settings, 73);
                         wp1 = PickRegionValleyPoint(0.24f, 0.46f, 0.16f, 0.48f, normHeight, macroStep, localMaxGrad, waterMask, settings, w, d);
                         wp2 = PickRegionValleyPoint(0.54f, 0.76f, 0.52f, 0.84f, normHeight, macroStep, localMaxGrad, waterMask, settings, w, d);
                     }
@@ -519,6 +555,84 @@ namespace TSTerrainGenerator.Core
                     break;
                 }
             }
+        }
+
+        private static bool IsBorderMostlyWater(BorderSide side, bool[,] waterMask, int w, int d)
+        {
+            bool vertical = side == BorderSide.West || side == BorderSide.East;
+            int span = vertical ? d : w;
+            int wet = 0;
+            for (int i = 0; i < span; i++)
+            {
+                int gx = side == BorderSide.West ? 0 : (side == BorderSide.East ? w - 1 : i);
+                int gz = side == BorderSide.South ? 0 : (side == BorderSide.North ? d - 1 : i);
+                if (waterMask[gx, gz])
+                    wet++;
+            }
+            return span > 0 && (wet / (float)span) >= 0.45f;
+        }
+
+        private static GridPoint PickDryCoastalLanding(
+            BorderSide seaSide,
+            GridPoint hub,
+            float[,] normHeight,
+            float[,] localMaxGrad,
+            bool[,] waterMask,
+            TerrainGenSettings settings,
+            int w,
+            int d)
+        {
+            // March from hub toward seaSide to find a scenic dry beach landing 1-2 cells back from the surf!
+            bool vertical = seaSide == BorderSide.West || seaSide == BorderSide.East;
+            int span = vertical ? d : w;
+            int iMin = Math.Clamp((int)(span * 0.22f), 1, span - 2);
+            int iMax = Math.Clamp((int)(span * 0.78f), iMin, span - 2);
+
+            GridPoint best = hub;
+            float bestScore = float.MaxValue;
+
+            for (int i = iMin; i <= iMax; i += Math.Max(1, span / 28))
+            {
+                // Walk from sea border inward until we hit dry land + 1 cell beach setback
+                int depth = vertical ? w : d;
+                int dryX = -1, dryZ = -1;
+                for (int stepIn = 0; stepIn < depth - 2; stepIn++)
+                {
+                    int gx = seaSide == BorderSide.West ? stepIn
+                           : seaSide == BorderSide.East ? (w - 1 - stepIn)
+                           : i;
+                    int gz = seaSide == BorderSide.South ? stepIn
+                           : seaSide == BorderSide.North ? (d - 1 - stepIn)
+                           : i;
+
+                    if (!waterMask[gx, gz])
+                    {
+                        // Step 1 cell further inland so the road ends right at the upper beach without erasing water
+                        dryX = seaSide == BorderSide.West ? Math.Min(w - 1, gx + 1)
+                             : seaSide == BorderSide.East ? Math.Max(0, gx - 1)
+                             : gx;
+                        dryZ = seaSide == BorderSide.South ? Math.Min(d - 1, gz + 1)
+                             : seaSide == BorderSide.North ? Math.Max(0, gz - 1)
+                             : gz;
+                        if (!waterMask[dryX, dryZ])
+                            break;
+                    }
+                }
+
+                if (dryX < 0)
+                    continue;
+
+                float lateralDist = vertical ? Math.Abs(dryZ - hub.Z) / (float)Math.Max(1, d) : Math.Abs(dryX - hub.X) / (float)Math.Max(1, w);
+                float score = normHeight[dryX, dryZ] * 3.0f + localMaxGrad[dryX, dryZ] * 3.5f + lateralDist * 1.4f +
+                              PerlinNoise2D.Hash01(settings.Seed, dryX, dryZ, 787) * 0.35f;
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    best = new GridPoint(dryX, dryZ);
+                }
+            }
+
+            return best;
         }
 
         private static void RunAStarSegment(
@@ -1228,7 +1342,18 @@ namespace TSTerrainGenerator.Core
                     float waterSurf = settings.EnableWaterLevel
                         ? Math.Max(cellOrig, settings.WaterLevelStep)
                         : cellOrig;
-                    float reqBridge = waterSurf + 1.0f;
+
+                    // Give bridges real 3D open-air clearance (+2 slabs = 1.0u above multi-cell rivers; +1.6 slabs over tiny brooks)
+                    int adjWet = 0;
+                    for (int dir = 0; dir < 4; dir++)
+                    {
+                        int nx = gx + OrthoDx[dir];
+                        int nz = gz + OrthoDz[dir];
+                        if ((uint)nx < (uint)w && (uint)nz < (uint)d && waterMask[nx, nz])
+                            adjWet++;
+                    }
+                    float bridgeClearance = adjWet >= 2 ? 2.0f : 1.55f;
+                    float reqBridge = waterSurf + bridgeClearance;
                     if (reqBridge > minBridgeZ[s])
                         minBridgeZ[s] = reqBridge;
                     cellOrig = Math.Max(cellOrig, reqBridge);
@@ -1414,7 +1539,7 @@ namespace TSTerrainGenerator.Core
                     float waterSurf = settings.EnableWaterLevel
                         ? Math.Max(origStep[gx, gz], settings.WaterLevelStep)
                         : origStep[gx, gz];
-                    resolvedZ = Math.Max(resolvedZ, waterSurf + 1.0f);
+                    resolvedZ = Math.Max(resolvedZ, waterSurf + 1.55f);
                 }
 
                 resolvedZ = PerlinNoise2D.Clamp(resolvedZ, 0f, maxAllowedStep);

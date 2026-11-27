@@ -358,6 +358,46 @@ namespace TSTerrainGenerator.Core
                 return;
             }
 
+            if (settings.WaterPreset == AutoWaterPreset.GreatLake)
+            {
+                GenerateGreatBorderLake(
+                    settings,
+                    hydro,
+                    origStepFloat,
+                    macroStep,
+                    cellCost,
+                    minFloorStep,
+                    gScore,
+                    cameFrom,
+                    visitStamp,
+                    closedStamp,
+                    heap,
+                    ref stamp,
+                    w,
+                    d);
+                return;
+            }
+
+            if (settings.WaterPreset == AutoWaterPreset.SeaCoast)
+            {
+                GenerateSeaCoastline(
+                    settings,
+                    hydro,
+                    origStepFloat,
+                    macroStep,
+                    cellCost,
+                    minFloorStep,
+                    gScore,
+                    cameFrom,
+                    visitStamp,
+                    closedStamp,
+                    heap,
+                    ref stamp,
+                    w,
+                    d);
+                return;
+            }
+
             // ThroughRiver & RiverAndTributaries
             List<GridPt> mainRiverPath;
             if (bordersFlooded)
@@ -1007,6 +1047,509 @@ namespace TSTerrainGenerator.Core
             StampLakeConnector(hydro, outflowPath, outflowSteps, settings.RiverWidthCells, WaterBodyKind.River, settings.Seed ^ 0x9B3, w, d);
         }
 
+        private static BorderSide PickBestWaterEdgeSide(
+            TerrainGenSettings settings,
+            float[,] macroStep,
+            int w,
+            int d)
+        {
+            BorderSide[] candidates;
+            if (settings.RiverDirection == RiverFlowDirection.TopToBottom)
+                candidates = new[] { BorderSide.South, BorderSide.North };
+            else if (settings.RiverDirection == RiverFlowDirection.Horizontal)
+                candidates = new[] { BorderSide.East, BorderSide.West };
+            else
+                candidates = new[] { BorderSide.South, BorderSide.East, BorderSide.North, BorderSide.West };
+
+            BorderSide bestSide = candidates[0];
+            float bestScore = float.MaxValue;
+
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                BorderSide side = candidates[i];
+                bool vertical = side == BorderSide.West || side == BorderSide.East;
+                int span = vertical ? d : w;
+                float sum = 0f;
+                int count = 0;
+
+                for (int k = 0; k < span; k++)
+                {
+                    int gx = side == BorderSide.West ? 1 : (side == BorderSide.East ? Math.Max(0, w - 2) : k);
+                    int gz = side == BorderSide.South ? 1 : (side == BorderSide.North ? Math.Max(0, d - 2) : k);
+                    sum += macroStep[gx, gz];
+                    count++;
+                }
+
+                float avg = count > 0 ? (sum / count) : 0f;
+                float jitter = PerlinNoise2D.Hash01(settings.Seed, (int)side * 19 + 3, w, 613) * 0.85f;
+                float score = avg + jitter;
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    bestSide = side;
+                }
+            }
+
+            return bestSide;
+        }
+
+        private static void ComputeEdgeCoordinates(
+            BorderSide edgeSide,
+            int gx,
+            int gz,
+            int w,
+            int d,
+            out float inland01,
+            out float along01)
+        {
+            float nx = w > 1 ? gx / (float)(w - 1) : 0.5f;
+            float nz = d > 1 ? gz / (float)(d - 1) : 0.5f;
+
+            switch (edgeSide)
+            {
+                case BorderSide.South:
+                    inland01 = nz;
+                    along01 = nx;
+                    break;
+                case BorderSide.North:
+                    inland01 = 1f - nz;
+                    along01 = nx;
+                    break;
+                case BorderSide.West:
+                    inland01 = nx;
+                    along01 = nz;
+                    break;
+                case BorderSide.East:
+                default:
+                    inland01 = 1f - nx;
+                    along01 = nz;
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// Generates a vast Great Lake ALWAYS anchored along one edge of the map, with wide sandy/pebble beaches,
+        /// organic bays & headlands, and 1-2 inflowing rivers/streams descending from the inland hills.
+        /// </summary>
+        private static void GenerateGreatBorderLake(
+            TerrainGenSettings settings,
+            HydrologyResult hydro,
+            float[,] origStepFloat,
+            float[,] macroStep,
+            float[] cellCost,
+            int minFloorStep,
+            float[] gScore,
+            int[] cameFrom,
+            int[] visitStamp,
+            int[] closedStamp,
+            MinHeap heap,
+            ref int stamp,
+            int w,
+            int d)
+        {
+            BorderSide lakeSide = PickBestWaterEdgeSide(settings, macroStep, w, d);
+            var bayNoise = new PerlinNoise2D(settings.Seed ^ 0x52A91E47);
+            var detailNoise = new PerlinNoise2D(settings.Seed ^ 0x1D8C472B);
+
+            int minDim = Math.Min(w, d);
+            float warpScale = Math.Max(10f, minDim * 0.28f);
+            float bayCenterAlong = 0.38f + PerlinNoise2D.Hash01(settings.Seed, 17, 29, 701) * 0.24f; // 0.38..0.62
+
+            // Sample border elevation to pick a low, natural basin level for the Great Lake
+            var borderSamples = new List<float>(Math.Max(w, d) * 3);
+            for (int gz = 0; gz < d; gz++)
+            {
+                for (int gx = 0; gx < w; gx++)
+                {
+                    ComputeEdgeCoordinates(lakeSide, gx, gz, w, d, out float inland01, out float along01);
+                    if (inland01 <= 0.24f && Math.Abs(along01 - bayCenterAlong) <= 0.42f)
+                        borderSamples.Add(origStepFloat[gx, gz]);
+                }
+            }
+            borderSamples.Sort();
+            float lowRef = borderSamples.Count > 0
+                ? borderSamples[Math.Clamp((int)(borderSamples.Count * 0.16f), 0, borderSamples.Count - 1)]
+                : minFloorStep;
+            int lakeStep = Math.Max(minFloorStep, Math.Min(Math.Max(minFloorStep + 1, settings.MaxElevationSteps / 4), (int)Math.Round(lowRef * 0.65f)));
+
+            var rawMask = new bool[w, d];
+            int seedX = w / 2, seedZ = d / 2;
+            float bestSeedDist = float.MaxValue;
+
+            for (int gz = 0; gz < d; gz++)
+            {
+                for (int gx = 0; gx < w; gx++)
+                {
+                    if (hydro.ForcedDry[gx, gz])
+                        continue;
+
+                    ComputeEdgeCoordinates(lakeSide, gx, gz, w, d, out float inland01, out float along01);
+
+                    // Broad arcuate bay spanning 88%..100% of the map border so the Great Lake always anchors the full edge
+                    float alongDist = Math.Abs(along01 - bayCenterAlong) / 0.58f;
+                    float bayArch = Math.Max(0.32f, 1f - alongDist * alongDist * 0.55f);
+
+                    float macroWave = (bayNoise.SampleWarpedFbm01(gx, gz, warpScale, 3, 0.5f, 2.0f, 0.45f) - 0.5f) * 0.16f;
+                    float coveWave = (detailNoise.SampleFbm01(gx + 31f, gz + 17f, Math.Max(6f, warpScale * 0.42f), 2, 0.5f, 2.0f) - 0.5f) * 0.07f;
+                    float reach01 = (0.28f + macroWave + coveWave) * bayArch;
+
+                    // Gently grade coastal basin shelf down toward lakeStep so hills don't form artificial walls around the Great Lake
+                    float shelfZone01 = reach01 + 0.24f;
+                    if (inland01 < shelfZone01)
+                    {
+                        float t = PerlinNoise2D.Clamp01((inland01 - reach01 * 0.85f) / Math.Max(0.08f, shelfZone01 - reach01 * 0.85f));
+                        float smoothT = t * t * (3f - 2f * t);
+                        float lowered = lakeStep + (hydro.StepFloat[gx, gz] - lakeStep) * smoothT;
+                        hydro.StepFloat[gx, gz] = Math.Min(hydro.StepFloat[gx, gz], lowered);
+                        origStepFloat[gx, gz] = hydro.StepFloat[gx, gz];
+                        macroStep[gx, gz] = Math.Min(macroStep[gx, gz], lakeStep + (macroStep[gx, gz] - lakeStep) * smoothT);
+                    }
+
+                    // High rocky headlands resist flooding slightly to form scenic peninsulas
+                    float relHigh = settings.MaxElevationSteps > 0
+                        ? PerlinNoise2D.Clamp01((macroStep[gx, gz] - lakeStep) / Math.Max(2f, settings.MaxElevationSteps * 0.65f))
+                        : 0f;
+                    float effectiveReach = reach01 - relHigh * 0.06f;
+
+                    if (inland01 <= effectiveReach)
+                    {
+                        rawMask[gx, gz] = true;
+                        float dEdge = inland01 + Math.Abs(along01 - bayCenterAlong) * 0.25f;
+                        if (dEdge < bestSeedDist)
+                        {
+                            bestSeedDist = dEdge;
+                            seedX = gx;
+                            seedZ = gz;
+                        }
+                    }
+                }
+            }
+
+            var cleanMask = ExtractConnectedLakeAndFillPinhole(rawMask, seedX, seedZ, 0, w - 1, 0, d - 1, hydro.ForcedDry, w, d);
+            var basin = new LakeBasin { CenterX = seedX, CenterZ = seedZ, LakeStep = lakeStep };
+
+            for (int gz = 0; gz < d; gz++)
+            {
+                for (int gx = 0; gx < w; gx++)
+                {
+                    if (!cleanMask[gx, gz])
+                        continue;
+                    basin.Cells.Add(new GridPt(gx, gz));
+                    hydro.IsWater[gx, gz] = true;
+                    hydro.WaterKind[gx, gz] = WaterBodyKind.Lake;
+                    hydro.StepFloat[gx, gz] = lakeStep;
+                    if (lakeStep > hydro.MaxWaterStep)
+                        hydro.MaxWaterStep = lakeStep;
+                }
+            }
+
+            for (int i = 0; i < basin.Cells.Count; i++)
+            {
+                var p = basin.Cells[i];
+                for (int dir = 0; dir < 4; dir++)
+                {
+                    int nx = p.X + OrthoDx[dir];
+                    int nz = p.Z + OrthoDz[dir];
+                    if ((uint)nx < (uint)w && (uint)nz < (uint)d && !cleanMask[nx, nz])
+                    {
+                        basin.RimCells.Add(p);
+                        break;
+                    }
+                }
+            }
+
+            // Route 1 main river (and 1 tributary stream on medium/large maps) from the opposite upland border into the Great Lake!
+            RouteInflowRiversToCoastalBody(
+                settings,
+                hydro,
+                basin,
+                lakeSide,
+                lakeStep,
+                origStepFloat,
+                macroStep,
+                cellCost,
+                gScore,
+                cameFrom,
+                visitStamp,
+                closedStamp,
+                heap,
+                ref stamp,
+                w,
+                d);
+        }
+
+        /// <summary>
+        /// Generates a sweeping Sea Coastline ALWAYS spanning an entire edge of the map:
+        /// - Shapes a continental coastal plain sloping down from inland hills to wide sandy bays & rocky headlands.
+        /// - Marks sea cells with WaterBodyKind.Sea (enabling wide multi-zone surf/beach/dune tiles & marine decor).
+        /// - Routes an inland river + estuary delta flowing out into a coastal bay.
+        /// </summary>
+        private static void GenerateSeaCoastline(
+            TerrainGenSettings settings,
+            HydrologyResult hydro,
+            float[,] origStepFloat,
+            float[,] macroStep,
+            float[] cellCost,
+            int minFloorStep,
+            float[] gScore,
+            int[] cameFrom,
+            int[] visitStamp,
+            int[] closedStamp,
+            MinHeap heap,
+            ref int stamp,
+            int w,
+            int d)
+        {
+            BorderSide seaSide = PickBestWaterEdgeSide(settings, macroStep, w, d);
+            var coastMacroNoise = new PerlinNoise2D(settings.Seed ^ 0x7B3E19A5);
+            var coastDetailNoise = new PerlinNoise2D(settings.Seed ^ 0x2F64D813);
+
+            int minDim = Math.Min(w, d);
+            float macroScale = Math.Max(14f, minDim * 0.36f);
+            float detailScale = Math.Max(6f, minDim * 0.14f);
+
+            int seaStep = settings.EnableWaterLevel
+                ? settings.WaterLevelStep
+                : Math.Max(minFloorStep, Math.Min(2, settings.MaxElevationSteps / 6));
+
+            var rawSea = new bool[w, d];
+            int seedX = 0, seedZ = 0;
+            bool hasSeed = false;
+
+            for (int gz = 0; gz < d; gz++)
+            {
+                for (int gx = 0; gx < w; gx++)
+                {
+                    if (hydro.ForcedDry[gx, gz])
+                        continue;
+
+                    ComputeEdgeCoordinates(seaSide, gx, gz, w, d, out float inland01, out float along01);
+
+                    // Sweeping bays & capes spanning 100% of the map border (never pinches off at corners!)
+                    float capeWave = (coastMacroNoise.SampleWarpedFbm01(gx, gz, macroScale, 3, 0.5f, 2.0f, 0.50f) - 0.5f) * 0.18f;
+                    float coveWave = (coastDetailNoise.SampleFbm01(gx + 47f, gz + 83f, detailScale, 2, 0.5f, 2.0f) - 0.5f) * 0.06f;
+                    float harmonic = (float)Math.Sin(along01 * Math.PI * 2.0 + (settings.Seed & 7) * 0.7f) * 0.045f;
+
+                    float baseCoast01 = PerlinNoise2D.Clamp(0.30f + capeWave + coveWave + harmonic, 0.16f, 0.46f);
+
+                    // Prominent inland mountain ridges jut seaward slightly as dramatic rocky headlands
+                    float ridgeRel = settings.MaxElevationSteps > 0
+                        ? PerlinNoise2D.Clamp01(macroStep[gx, gz] / Math.Max(1f, settings.MaxElevationSteps))
+                        : 0f;
+                    float headlandPush = ridgeRel > 0.68f ? (ridgeRel - 0.68f) * 0.16f : 0f;
+                    float coastLine01 = Math.Max(0.12f, baseCoast01 - headlandPush);
+
+                    // Continental coastal plain envelope: smoothly grades terrain over a wide coastal belt down to sea level
+                    float coastalBelt01 = coastLine01 + 0.30f;
+                    if (inland01 < coastalBelt01)
+                    {
+                        float u = PerlinNoise2D.Clamp01((inland01 - coastLine01) / Math.Max(0.10f, coastalBelt01 - coastLine01));
+                        // Concave coastal plain profile -> wide gentle beach/dune strip near the sea, rising inland
+                        float plainCurve = u * u * (0.55f + 0.45f * u);
+                        if (ridgeRel > 0.75f && u > 0.12f)
+                            plainCurve = Math.Min(1f, plainCurve * 1.35f); // preserve sea-cliff capes on high ridges
+
+                        float shaped = seaStep + (hydro.StepFloat[gx, gz] - seaStep) * plainCurve;
+                        hydro.StepFloat[gx, gz] = Math.Min(hydro.StepFloat[gx, gz], shaped);
+                        origStepFloat[gx, gz] = hydro.StepFloat[gx, gz];
+                        macroStep[gx, gz] = Math.Min(macroStep[gx, gz], seaStep + (macroStep[gx, gz] - seaStep) * plainCurve);
+                    }
+
+                    if (inland01 <= coastLine01)
+                    {
+                        rawSea[gx, gz] = true;
+                        if (!hasSeed && inland01 <= 0.02f)
+                        {
+                            seedX = gx;
+                            seedZ = gz;
+                            hasSeed = true;
+                        }
+                    }
+                }
+            }
+
+            if (!hasSeed)
+            {
+                seedX = seaSide == BorderSide.West ? 0 : (seaSide == BorderSide.East ? w - 1 : w / 2);
+                seedZ = seaSide == BorderSide.South ? 0 : (seaSide == BorderSide.North ? d - 1 : d / 2);
+                rawSea[seedX, seedZ] = true;
+            }
+
+            var cleanSea = ExtractConnectedLakeAndFillPinhole(rawSea, seedX, seedZ, 0, w - 1, 0, d - 1, hydro.ForcedDry, w, d);
+            var seaBasin = new LakeBasin { CenterX = seedX, CenterZ = seedZ, LakeStep = seaStep };
+
+            for (int gz = 0; gz < d; gz++)
+            {
+                for (int gx = 0; gx < w; gx++)
+                {
+                    if (!cleanSea[gx, gz])
+                        continue;
+
+                    seaBasin.Cells.Add(new GridPt(gx, gz));
+                    hydro.IsWater[gx, gz] = true;
+                    hydro.WaterKind[gx, gz] = WaterBodyKind.Sea;
+                    hydro.StepFloat[gx, gz] = seaStep;
+                    if (seaStep > hydro.MaxWaterStep)
+                        hydro.MaxWaterStep = seaStep;
+                }
+            }
+
+            for (int i = 0; i < seaBasin.Cells.Count; i++)
+            {
+                var p = seaBasin.Cells[i];
+                for (int dir = 0; dir < 4; dir++)
+                {
+                    int nx = p.X + OrthoDx[dir];
+                    int nz = p.Z + OrthoDz[dir];
+                    if ((uint)nx < (uint)w && (uint)nz < (uint)d && !cleanSea[nx, nz])
+                    {
+                        seaBasin.RimCells.Add(p);
+                        break;
+                    }
+                }
+            }
+
+            // Route an inland river + estuary mouth down into the deepest bay of the sea
+            RouteInflowRiversToCoastalBody(
+                settings,
+                hydro,
+                seaBasin,
+                seaSide,
+                seaStep,
+                origStepFloat,
+                macroStep,
+                cellCost,
+                gScore,
+                cameFrom,
+                visitStamp,
+                closedStamp,
+                heap,
+                ref stamp,
+                w,
+                d);
+        }
+
+        private static void RouteInflowRiversToCoastalBody(
+            TerrainGenSettings settings,
+            HydrologyResult hydro,
+            LakeBasin targetBasin,
+            BorderSide waterSide,
+            int waterStep,
+            float[,] origStepFloat,
+            float[,] macroStep,
+            float[] cellCost,
+            float[] gScore,
+            int[] cameFrom,
+            int[] visitStamp,
+            int[] closedStamp,
+            MinHeap heap,
+            ref int stamp,
+            int w,
+            int d)
+        {
+            if (targetBasin.RimCells.Count == 0)
+                return;
+
+            BorderSide oppositeSide = waterSide == BorderSide.South ? BorderSide.North
+                : waterSide == BorderSide.North ? BorderSide.South
+                : waterSide == BorderSide.West ? BorderSide.East
+                : BorderSide.West;
+
+            GridPt headwater = PickLowestBorderSaddle(oppositeSide, macroStep, settings.Seed, 739, w, d);
+            GridPt estuaryMouth = PickRimClosestTo(targetBasin, headwater);
+
+            List<GridPt> riverPath = FindLowestValleyPath(
+                headwater, estuaryMouth, origStepFloat, cellCost, w, d,
+                gScore, cameFrom, visitStamp, closedStamp, heap, ref stamp, out _);
+
+            if (riverPath == null || riverPath.Count < 5)
+                return;
+
+            var trimmed = new List<GridPt>(riverPath.Count);
+            for (int i = 0; i < riverPath.Count; i++)
+            {
+                var pt = riverPath[i];
+                trimmed.Add(pt);
+                if (i >= 2 && hydro.IsWater[pt.X, pt.Z] &&
+                    (hydro.WaterKind[pt.X, pt.Z] == WaterBodyKind.Sea || hydro.WaterKind[pt.X, pt.Z] == WaterBodyKind.Lake))
+                {
+                    break;
+                }
+            }
+
+            int[] riverSteps = ComputeMonotonicChannelSteps(
+                trimmed,
+                origStepFloat,
+                macroStep,
+                waterStep,
+                maxTotalDrop: Math.Max(2, (int)Math.Round(settings.MaxElevationSteps * 0.25f)),
+                carveDepth: 1.35f,
+                forcedDownstreamStep: waterStep);
+
+            var riverStepLookup = new int[w, d];
+            for (int gz = 0; gz < d; gz++)
+                for (int gx = 0; gx < w; gx++)
+                    riverStepLookup[gx, gz] = -1;
+
+            int n = trimmed.Count;
+            for (int i = 0; i < n; i++)
+            {
+                int localW = settings.RiverWidthCells;
+                // Subtle estuary widening right where the river meets the Sea / Great Lake
+                if (n >= 8 && i >= n - 4)
+                    localW = Math.Min(4, localW + 1);
+
+                StampDiskCell(
+                    hydro,
+                    trimmed[i].X,
+                    trimmed[i].Z,
+                    localW,
+                    riverSteps[i],
+                    WaterBodyKind.River,
+                    preserveLakes: true,
+                    riverStepLookup,
+                    settings.Seed ^ 0xA41,
+                    i,
+                    w,
+                    d);
+            }
+
+            // Add 1 upland tributary stream on maps >= 44 cells so coastal hinterlands feel alive
+            if (Math.Min(w, d) >= 44 && trimmed.Count >= 10)
+            {
+                float minMap = float.MaxValue, maxMap = float.MinValue;
+                for (int gz = 0; gz < d; gz++)
+                {
+                    for (int gx = 0; gx < w; gx++)
+                    {
+                        float ms = macroStep[gx, gz];
+                        if (ms < minMap) minMap = ms;
+                        if (ms > maxMap) maxMap = ms;
+                    }
+                }
+
+                GenerateTributaryStreams(
+                    settings,
+                    hydro,
+                    trimmed,
+                    riverStepLookup,
+                    origStepFloat,
+                    macroStep,
+                    cellCost,
+                    minMap,
+                    Math.Max(1f, maxMap - minMap),
+                    waterStep,
+                    gScore,
+                    cameFrom,
+                    visitStamp,
+                    closedStamp,
+                    heap,
+                    ref stamp,
+                    w,
+                    d);
+            }
+        }
+
         private static int[] ComputeLakeToTargetSteps(List<GridPt> path, int startStep, int endStep)
         {
             int n = path.Count;
@@ -1200,7 +1743,8 @@ namespace TSTerrainGenerator.Core
                     if (dx * dx + dz * dz > maxDistSq) continue;
                     if (hydro.ForcedDry[nx, nz]) continue;
 
-                    if (preserveLakes && hydro.IsWater[nx, nz] && hydro.WaterKind[nx, nz] == WaterBodyKind.Lake)
+                    if (preserveLakes && hydro.IsWater[nx, nz] &&
+                        (hydro.WaterKind[nx, nz] == WaterBodyKind.Lake || hydro.WaterKind[nx, nz] == WaterBodyKind.Sea))
                         continue;
 
                     // Keep existing River kind if a tributary Stream touches it
@@ -1559,7 +2103,11 @@ namespace TSTerrainGenerator.Core
             int w,
             int d)
         {
-            float maxSearchDist = Math.Max(settings.ShoreBlendCells + 4.5f, 12.0f);
+            bool hasWideCoast = settings.WaterPreset == AutoWaterPreset.SeaCoast ||
+                                settings.WaterPreset == AutoWaterPreset.GreatLake;
+            float maxSearchDist = hasWideCoast
+                ? Math.Max(settings.ShoreBlendCells * 1.85f + 6.5f, 18.5f)
+                : Math.Max(settings.ShoreBlendCells + 4.5f, 12.0f);
             var heap = new MinHeap(Math.Min(4096, w * d));
             var refWaterStep = new float[w, d];
             bool anyWater = false;
@@ -1664,7 +2212,8 @@ namespace TSTerrainGenerator.Core
             }
 
             var bankNoise = new PerlinNoise2D(settings.Seed ^ 0x4E81B235);
-            int shoreCells = Math.Clamp(settings.ShoreBlendCells, 1, 10);
+            int shoreCells = Math.Clamp(settings.ShoreBlendCells, 1, 14);
+            bool isGreatLakePreset = settings.WaterPreset == AutoWaterPreset.GreatLake;
 
             for (int i = 0; i < orderedDryCells.Count; i++)
             {
@@ -1678,9 +2227,17 @@ namespace TSTerrainGenerator.Core
                 float baseRadius;
                 switch (kind)
                 {
+                    case WaterBodyKind.Sea:
+                        // Wide coastal plain & sandy beach/dune zone (significantly wider than inland lakes)
+                        baseRadius = shoreCells * 1.65f + 4.0f;
+                        break;
                     case WaterBodyKind.Lake:
+                        baseRadius = isGreatLakePreset
+                            ? shoreCells * 1.35f + 3.0f
+                            : shoreCells + 2.0f;
+                        break;
                     case WaterBodyKind.Natural:
-                        baseRadius = shoreCells + 2.0f;
+                        baseRadius = shoreCells * 1.25f + 2.5f;
                         break;
                     case WaterBodyKind.River:
                         baseRadius = shoreCells + 1.0f;
@@ -1710,7 +2267,12 @@ namespace TSTerrainGenerator.Core
 
                 // 2. Immediate littoral/beach shelf:
                 // Orthogonal shore cells (dist <= 1.08) stay strictly flush (wStep + 0) when ShoreBlendCells >= 2
-                // so the step down to the shallow riverbed (wStep - 1) is ALWAYS 1 single slab (0.5u), NEVER a 2-slab cliff!
+                // so the step down to the shallow riverbed/seabed (wStep - 1) is ALWAYS 1 single slab (0.5u).
+                // On SeaCoast, extend the flat wet/dry beach shelf outward (dist <= 2.6) for broad sandy beaches!
+                float beachShelfWidth = kind == WaterBodyKind.Sea
+                    ? Math.Min(3.2f, 1.4f + shoreCells * 0.22f)
+                    : (kind == WaterBodyKind.Lake && isGreatLakePreset ? 1.85f : 1.15f);
+
                 float beachOffset;
                 if (shoreCells <= 1)
                 {
@@ -1720,33 +2282,41 @@ namespace TSTerrainGenerator.Core
                 {
                     beachOffset = bNoise * 0.38f; // < 0.5 -> rounds strictly to wStep + 0
                 }
+                else if (kind == WaterBodyKind.Sea && dist <= beachShelfWidth)
+                {
+                    // Gentle swash-to-dry-berm rise (0 .. +0.42 -> flush sand beach, rising to +1 at back of beach)
+                    float bermT = (dist - 1.08f) / Math.Max(0.4f, beachShelfWidth - 1.08f);
+                    beachOffset = bermT * 0.44f + bNoise * 0.22f;
+                }
                 else if (kind == WaterBodyKind.Stream)
                 {
                     beachOffset = 0.12f + bNoise * 0.52f;
                 }
                 else
                 {
-                    beachOffset = bNoise * 0.48f;
+                    beachOffset = bNoise * 0.46f;
                 }
 
-                if (dist <= 1.15f)
+                if (dist <= beachShelfWidth)
                 {
                     hydro.StepFloat[gx, gz] = Math.Min(orig, wStep + beachOffset);
                     continue;
                 }
 
-                // 3. Wide concave valley slope curving gently from littoral shelf up to surrounding hills
-                float u = PerlinNoise2D.Clamp01((dist - 1.0f) / Math.Max(0.8f, effRadius - 1.0f));
+                // 3. Wide concave valley / dune slope curving gently from beach shelf up to surrounding hills
+                float u = PerlinNoise2D.Clamp01((dist - beachShelfWidth) / Math.Max(0.8f, effRadius - beachShelfWidth));
                 float smooth = u * u * (3f - 2f * u);
-                float concave = (float)Math.Pow(u, 1.45f);
+                float concave = (float)Math.Pow(u, kind == WaterBodyKind.Sea ? 1.55f : 1.45f);
                 float valleyT = 0.45f * smooth + 0.55f * concave;
 
                 float shelf = wStep + beachOffset;
                 float target = shelf + (orig - shelf) * valleyT;
 
-                // Physical slope cap near the shore prevents steep mountains from forming vertical cliffs 1 cell inland
-                float maxRisePerCell = shoreCells >= 5 ? 0.78f : (shoreCells >= 3 ? 1.02f : 1.45f);
-                float slopeCap = shelf + (dist - 1.0f) * maxRisePerCell;
+                // Physical slope cap near the shore prevents steep cliffs 1 cell inland
+                float maxRisePerCell = kind == WaterBodyKind.Sea
+                    ? 0.58f
+                    : (shoreCells >= 5 ? 0.78f : (shoreCells >= 3 ? 1.02f : 1.45f));
+                float slopeCap = shelf + (dist - beachShelfWidth + 0.2f) * maxRisePerCell;
                 if (u < 0.75f)
                 {
                     float capWeight = 1f - PerlinNoise2D.SmoothStep(0.35f, 0.75f, u);
@@ -1797,7 +2367,7 @@ namespace TSTerrainGenerator.Core
             int w,
             int d)
         {
-            const float MaxInwardSearch = 12.0f;
+            const float MaxInwardSearch = 18.0f;
             var heap = new MinHeap(Math.Min(4096, w * d));
             bool hasWater = false;
             bool hasDry = false;
@@ -1885,12 +2455,24 @@ namespace TSTerrainGenerator.Core
                         else
                             depth = bn > 0.34f ? 2 : 1;
                     }
+                    else if (kind == WaterBodyKind.Sea)
+                    {
+                        // Wide gradual ocean surf shelf: 1-slab surf -> 2-slab sandbar -> 3-slab shelf -> 4-slab deep sea
+                        if (inDist <= 1.65f)
+                            depth = 1;
+                        else if (inDist <= 3.80f + bn * 0.85f)
+                            depth = 2;
+                        else if (inDist <= 7.20f + bn * 1.10f)
+                            depth = 3;
+                        else
+                            depth = 4;
+                    }
                     else
                     {
-                        // Lakes & Coastal Seas: 1-slab littoral shelf -> 2-slab mid shelf -> 3-slab deep basin
-                        if (inDist <= 1.20f)
+                        // Lakes & Natural coastal water: 1-slab littoral shelf -> 2-slab mid shelf -> 3-slab deep basin
+                        if (inDist <= 1.25f)
                             depth = 1;
-                        else if (inDist <= 2.60f + bn * 0.70f)
+                        else if (inDist <= 2.80f + bn * 0.70f)
                             depth = 2;
                         else
                             depth = 3;

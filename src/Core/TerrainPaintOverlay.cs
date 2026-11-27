@@ -16,7 +16,8 @@ namespace TSTerrainGenerator.Core
         Natural = 1,
         Stream = 2,
         River = 3,
-        Lake = 4
+        Lake = 4,
+        Sea = 5
     }
 
     public enum PaintToolMode
@@ -587,6 +588,7 @@ namespace TSTerrainGenerator.Core
                 case WaterBodyKind.Stream: return "Ручей";
                 case WaterBodyKind.River: return "Река";
                 case WaterBodyKind.Lake: return "Озеро";
+                case WaterBodyKind.Sea: return "Море";
                 default: return kind.ToString();
             }
         }

@@ -14,6 +14,8 @@ namespace TSTerrainGenerator.Core
         public float OffsetX { get; set; }
         public float OffsetY { get; set; }
         public float OffsetZ { get; set; }
+        public float CenterX { get; set; }
+        public float CenterZ { get; set; }
 
         public string ToMarkdownSlabCode()
         {
@@ -36,8 +38,9 @@ namespace TSTerrainGenerator.Core
         public const int MagicNumber = -774964530;       // 0xD1CEBEEF
         public const ushort SlabVersionV2 = 2;
         public const int MaxCompressedSlabBytes = 30720; // TaleSpire's ClientClipboard 30 KB hard limit
-        public const int AdaptiveSplitTargetBytes = 28500;
-        public const int SpatialBlockCells2x2 = 32;      // 32x32 2x2 cells = 64x64 world units (half a TaleSpire sector)
+        public const int AdaptiveSplitTargetBytes = 27500;
+        public const int MaxAssetsPerChunk = 1800;       // Smooth frame-friendly staged chunk cap (never spikes >50k limit)
+        public const int SpatialBlockCells2x2 = 24;      // 24x24 2x2 cells = 48x48 world units per spatial block
         public const int LayoutStructSize = 20;          // 16B ContentGuid + 2B AssetCount + 2B padding
         public const int AssetStructSize = 8;            // 8B Pos54Bits10
 
@@ -84,6 +87,8 @@ namespace TSTerrainGenerator.Core
             float minX = float.MaxValue;
             float minY = float.MaxValue;
             float minZ = float.MaxValue;
+            float maxX = float.MinValue;
+            float maxZ = float.MinValue;
 
             for (int i = 0; i < tileCount; i++)
             {
@@ -91,6 +96,8 @@ namespace TSTerrainGenerator.Core
                 if (t.RelX < minX) minX = t.RelX;
                 if (t.RelY < minY) minY = t.RelY;
                 if (t.RelZ < minZ) minZ = t.RelZ;
+                if (t.RelX > maxX) maxX = t.RelX;
+                if (t.RelZ > maxZ) maxZ = t.RelZ;
             }
 
             for (int i = 0; i < propCount; i++)
@@ -99,6 +106,8 @@ namespace TSTerrainGenerator.Core
                 if (p.RelX < minX) minX = p.RelX;
                 if (p.RelY < minY) minY = p.RelY;
                 if (p.RelZ < minZ) minZ = p.RelZ;
+                if (p.RelX > maxX) maxX = p.RelX;
+                if (p.RelZ > maxZ) maxZ = p.RelZ;
             }
 
             // Group tiles first (keeping exact insertion order)
@@ -215,7 +224,9 @@ namespace TSTerrainGenerator.Core
                 AssetCount = totalAssets,
                 OffsetX = minX,
                 OffsetY = minY,
-                OffsetZ = minZ
+                OffsetZ = minZ,
+                CenterX = 0.5f * (minX + maxX),
+                CenterZ = 0.5f * (minZ + maxZ)
             };
         }
 
@@ -249,11 +260,11 @@ namespace TSTerrainGenerator.Core
                 if (props[i].GridZ > maxGridZ) maxGridZ = props[i].GridZ;
             }
 
-            // Fast path: compact maps fitting within a single 40x40 footprint and <= 26 KB compressed
-            if (maxGridX < 40 && maxGridZ < 40 && totalCount <= 3500)
+            // Fast path: compact maps fitting within a single 32x32 footprint and <= MaxAssetsPerChunk
+            if (maxGridX < 32 && maxGridZ < 32 && totalCount <= MaxAssetsPerChunk)
             {
                 var single = BuildSingleSlab(tiles, props);
-                if (single.CompressedGZipBytes.Length <= 26000)
+                if (single.CompressedGZipBytes.Length <= 25000)
                 {
                     result.Add(single);
                     return result;
@@ -317,7 +328,7 @@ namespace TSTerrainGenerator.Core
             if (totalCount == 0)
                 return;
 
-            if (totalCount <= 60000)
+            if (totalCount <= MaxAssetsPerChunk)
             {
                 var built = BuildSingleSlab(tiles, props);
                 if (built.CompressedGZipBytes.Length <= AdaptiveSplitTargetBytes ||

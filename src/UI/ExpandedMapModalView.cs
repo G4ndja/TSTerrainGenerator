@@ -784,9 +784,9 @@ namespace TSTerrainGenerator.UI
 
             _editorShoreBlendSlider = UiFactory.CreateLabeledSlider(
                 card,
-                "Ширина берега",
+                "Ширина берега / пляжа",
                 1f,
-                10f,
+                14f,
                 _settings != null ? _settings.ShoreBlendCells : 5f,
                 true,
                 v =>

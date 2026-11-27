@@ -227,13 +227,38 @@ namespace TSTerrainGenerator.Core
         private static readonly PropDef SunkenAnchorSmall = new PropDef("d8ffef1f-8795-4dae-9368-dfee17965456", "Harbor Decor Ancor01", "Затонувший якорь", PropCategory.Debris, 0.41f, 0.33f, -0.02f, 0.08f, shorelineOnly: true);
         private static readonly PropDef SunkenClamChest = new PropDef("3f887c93-6887-4393-bfe9-0ecca64d5113", "Clam Chest", "Жемчужная раковина", PropCategory.Debris, 0.44f, 0.49f, -0.04f, 0.05f, shorelineOnly: true);
 
-        // --- E. Engineered Road Cut-Slope Shoring & Embankment Guard Props (grounded, compact <= 1m) ---
+        // --- D2. Dedicated Marine / Sea Coastline Foreshore, Tidewrack & Surf Props ---
+        private static readonly PropDef SeaStarfishDecor = new PropDef("5bb65bb9-a8c0-41da-8ca4-dcbd2292127e", "HarborDecor starfish 01", "Морские звёзды на песке", PropCategory.Debris, 0.42f, 0.14f, 0f, 1.25f, shorelineOnly: true);
+        private static readonly PropDef Barnacles02 = new PropDef("a799ee0a-a40b-42e9-92ee-b7a5301a57d2", "Barnacles02", "Колония морских желудей", PropCategory.Debris, 0.54f, 0.69f, -0.02f, 0.90f, shorelineOnly: true);
+        private static readonly PropDef BlueShell03 = new PropDef("a3ab8851-a361-499b-bbbf-501e420c9a0e", "blue shell 03", "Морская раковина", PropCategory.Debris, 0.30f, 0.23f, 0f, 1.05f, shorelineOnly: true);
+        private static readonly PropDef SeaweedMedium = new PropDef("a79142d4-2ea0-420c-ab1c-0ee5a4b70d7d", "Seaweed v1 medium", "Морские водоросли (средние)", PropCategory.Grass, 0.30f, 1.64f, -0.02f, 0.85f, shorelineOnly: true);
+        private static readonly PropDef SeaweedLarge = new PropDef("a3b8e798-b8f8-4d0a-a1b5-a63ba79dc73c", "Seaweed v1 large", "Морская ламинария", PropCategory.Grass, 0.36f, 2.00f, -0.02f, 0.75f, shorelineOnly: true);
+        private static readonly PropDef CoastalDriftPlank = new PropDef("1c642424-5791-44d4-9fb0-93e20a88f8cc", "ship plank walk the", "Обломок корабельной доски", PropCategory.Debris, 0.62f, 0.23f, -0.01f, 0.65f, shorelineOnly: true);
+        private static readonly PropDef CoastalShipAnchor = new PropDef("e71fdad9-8cd6-4ebe-a279-50f5c584e5d3", "anchor_ship_01", "Старый корабельный якорь", PropCategory.Debris, 0.52f, 1.35f, 0f, 0.14f, shorelineOnly: true);
+        private static readonly PropDef CoastalBeachedBoatBow = new PropDef("86b03238-2ce1-4de1-8c32-2e66231347a6", "boat small v1 front", "Остов лодки на пляже", PropCategory.Debris, 0.85f, 1.44f, -0.04f, 0.05f, isLarge: true, shorelineOnly: true);
+
+        // --- E. Engineered Road Cut-Slope Shoring, Embankment Guard & 3D Bridge Structural Props ---
         private static readonly PropDef RoadTimberSupport = new PropDef("5365825c-f0fb-412f-aba3-0c42982a59fc", "Palisade bridge 01 support", "Деревянная подпорка откоса", PropCategory.Debris, 0.46f, 0.97f, -0.01f, 1.35f);
-        private static readonly PropDef RoadShoringPillar2m = new PropDef("e1328389-dd42-4dfd-8dfa-7080f1b6d37f", "support beam 2x2 pillar", "Опорный брус выемки (2м)", PropCategory.Debris, 0.20f, 2.00f, 0f, 0.95f);
+        public static readonly PropDef RoadShoringPillar2m = new PropDef("e1328389-dd42-4dfd-8dfa-7080f1b6d37f", "support beam 2x2 pillar", "Опорный брус (2м)", PropCategory.Debris, 0.20f, 2.00f, 0f, 0.95f);
         private static readonly PropDef RoadShoringStake1m = new PropDef("b345d974-c166-4894-a4ed-f676d75896bb", "ship beam 1m", "Упорная свая откоса (1м)", PropCategory.Debris, 0.20f, 1.00f, 0f, 1.15f);
         private static readonly PropDef RoadCribBeam1x1 = new PropDef("888de99c-97d2-4363-9b77-6327d32dcc2c", "support beam 1x1", "Подпорное бревно", PropCategory.Debris, 0.38f, 0.25f, 0f, 1.10f);
-        private static readonly PropDef RoadStoneBollard = new PropDef("235b8068-24c7-4848-9fed-18ebc604e2ed", "Stone fence 01", "Каменная тумба откоса", PropCategory.Debris, 0.28f, 1.02f, 0f, 1.25f);
-        private static readonly PropDef RoadRopeGuard = new PropDef("fd4a70b2-71e3-4919-9610-ef3cb8500f29", "Harbor Fence 02", "Ограждение насыпи", PropCategory.Debris, 0.42f, 0.48f, 0f, 0.90f);
+        public static readonly PropDef RoadStoneBollard = new PropDef("235b8068-24c7-4848-9fed-18ebc604e2ed", "Stone fence 01", "Каменная тумба", PropCategory.Debris, 0.28f, 1.02f, 0f, 1.25f);
+        public static readonly PropDef RoadRopeGuard = new PropDef("fd4a70b2-71e3-4919-9610-ef3cb8500f29", "Harbor Fence 02", "Канатное ограждение", PropCategory.Debris, 0.42f, 0.48f, 0f, 0.90f);
+
+        // Verified 2m straight bridge railings & underwater-to-deck bridge piers (grounded Bot ~ 0.000)
+        public static readonly PropDef BridgeWoodRailing2m = new PropDef("b86102fa-7c63-461b-a1e9-6529e3495eec", "Wooden Fence", "Деревянные перила моста (2м)", PropCategory.Debris, 0.24f, 0.68f, 0f, 1.0f);
+        public static readonly PropDef BridgeHarborRailing2m = new PropDef("96ed61ff-c38a-41be-8aab-c2333a670aaf", "Harbor Fence 01", "Причальные перила моста (2м)", PropCategory.Debris, 0.24f, 1.01f, 0f, 1.0f);
+        public static readonly PropDef BridgeStoneParapet2m = new PropDef("538f748b-19ba-496e-87df-10618a931874", "Moorgoth Railing Straight", "Каменный парапет моста (2м)", PropCategory.Debris, 0.30f, 0.99f, 0f, 1.0f);
+        public static readonly PropDef BridgeStoneRopeFence2m = new PropDef("b45932bc-e98b-4a15-b4ad-882b062be804", "Stone fence 02", "Каменное ограждение моста (2м)", PropCategory.Debris, 0.30f, 0.99f, 0f, 1.0f);
+        public static readonly PropDef BridgeWoodPile1m = new PropDef("30c7a9a8-433a-4d63-a6a5-8cd3e4dc60aa", "Harbor Leg 01", "Деревянная свая моста (1м)", PropCategory.Debris, 0.20f, 1.00f, 0f, 1.0f);
+        public static readonly PropDef BridgeStonePier2m = new PropDef("3e3b2d05-baf8-4140-88f1-88b13c6e35b4", "castle pillar", "Каменный бык моста (2м)", PropCategory.Debris, 0.32f, 2.00f, 0f, 1.0f);
+        public static readonly PropDef BridgeEntryTorch = new PropDef("b2186aee-55e9-4001-b454-264e2c55a8e0", "Harbor beach torch 01", "Факел у входа на мост", PropCategory.Debris, 0.22f, 1.53f, 0f, 0.45f);
+
+        private static readonly PropDef[] AllBridgeStructuralProps =
+        {
+            BridgeWoodRailing2m, BridgeHarborRailing2m, BridgeStoneParapet2m, BridgeStoneRopeFence2m,
+            BridgeWoodPile1m, RoadShoringPillar2m, BridgeStonePier2m, RoadStoneBollard, RoadRopeGuard, BridgeEntryTorch
+        };
 
         private static readonly PropDef[] RoadCutModeratePool =
         {
@@ -362,6 +387,17 @@ namespace TSTerrainGenerator.Core
             WaterKindShorelinePools[(WaterBodyKind.Lake, PropCategory.Grass)] = new[] { SwampReed01, SwampReed02, SwampHorsetail01, SwampHorsetail04, SwampHorsetail05, Fern01 };
             WaterKindShorelinePools[(WaterBodyKind.Lake, PropCategory.Rocks)] = new[] { MossRock01, RockSmall, RockPebbles01 };
 
+            // Sea Coastline beach pools: washed-up kelp/seaweed, tidepool reefs & pebbles, shells, starfish, barnacles, driftwood & rare shipwrecks!
+            WaterKindShorelinePools[(WaterBodyKind.Sea, PropCategory.Grass)] = new[] { SeaweedSmall, CoralSmall01, CoralSmall02, Fern01 };
+            WaterKindShorelinePools[(WaterBodyKind.Sea, PropCategory.Rocks)] = new[] { RockPebbles01, RockSmall, ReefRockBottom, ReefRockTop };
+            WaterKindShorelinePools[(WaterBodyKind.Sea, PropCategory.Debris)] = new[]
+            {
+                ShellsSet03, SeaStarfishDecor, BlueShell02, BlueShell03, ClamMedium, StarfishSmall,
+                Barnacles01, Barnacles02, LogWithMoss, Root02, WoodPile, CoastalDriftPlank,
+                BrokenBarrel, SunkenAnchorSmall, CoastalShipAnchor, CoastalBeachedBoatBow
+            };
+            WaterKindShorelinePools[(WaterBodyKind.Sea, PropCategory.Trees)] = new[] { BushDead01, TreePalm01, TreePalm02 };
+
             // Shoreline pools per biome
             foreach (BiomeId biome in Enum.GetValues(typeof(BiomeId)))
             {
@@ -422,6 +458,7 @@ namespace TSTerrainGenerator.Core
             Collect(RoadCutAridPool);
             Collect(RoadEmbankmentPool);
             Collect(RoadEmbankmentStoneOnlyPool);
+            Collect(AllBridgeStructuralProps);
 
             AllUniqueProps = unique.ToArray();
         }
@@ -449,8 +486,9 @@ namespace TSTerrainGenerator.Core
 
             var seaCoastal = new[]
             {
-                RockPebbles01, RockSmall, MossRock01, SeaweedSmall, CoralSmall01, CoralSmall02, ReefRockTop, ReefRockBottom,
-                ShellsSet03, ClamMedium, BlueShell02, StarfishSmall, Barnacles01,
+                RockPebbles01, RockSmall, MossRock01, SeaweedSmall, SeaweedMedium, SeaweedLarge,
+                CoralSmall01, CoralSmall02, ReefRockTop, ReefRockBottom,
+                ShellsSet03, ClamMedium, BlueShell02, BlueShell03, StarfishSmall, SeaStarfishDecor, Barnacles01, Barnacles02,
                 SunkenAnchorSmall, SunkenClamChest, BrokenBarrel, Skeleton01
             };
 
@@ -481,13 +519,14 @@ namespace TSTerrainGenerator.Core
                 Fern01, SeaweedSmall, ShellsSet03, BrokenBarrel, SunkenAnchorSmall, Skeleton01
             };
 
-            WaterBodyKind[] kinds = { WaterBodyKind.Stream, WaterBodyKind.River, WaterBodyKind.Lake, WaterBodyKind.Natural };
+            WaterBodyKind[] kinds = { WaterBodyKind.Stream, WaterBodyKind.River, WaterBodyKind.Lake, WaterBodyKind.Natural, WaterBodyKind.Sea };
             foreach (BiomeId biome in Enum.GetValues(typeof(BiomeId)))
             {
                 for (int k = 0; k < kinds.Length; k++)
                 {
                     WaterBodyKind wk = kinds[k];
                     PropDef[] pool;
+                    bool isMarine = wk == WaterBodyKind.Sea || wk == WaterBodyKind.Natural;
 
                     switch (biome)
                     {
@@ -495,21 +534,21 @@ namespace TSTerrainGenerator.Core
                             pool = volcanicBed;
                             break;
                         case BiomeId.Snow:
-                            pool = snowBed;
+                            pool = isMarine ? seaCoastal : snowBed;
                             break;
                         case BiomeId.Aberration:
                             pool = aberrationBed;
                             break;
                         case BiomeId.Swamp:
-                            pool = swampBed;
+                            pool = wk == WaterBodyKind.Sea ? seaCoastal : swampBed;
                             break;
                         case BiomeId.AncientRuins:
-                            pool = wk == WaterBodyKind.Natural ? seaCoastal : ruinsBed;
+                            pool = isMarine ? seaCoastal : ruinsBed;
                             break;
                         default:
                             pool = wk == WaterBodyKind.Stream ? streamTemperate
                                  : wk == WaterBodyKind.River ? riverTemperate
-                                 : wk == WaterBodyKind.Natural ? seaCoastal
+                                 : isMarine ? seaCoastal
                                  : lakeTemperate;
                             break;
                     }
