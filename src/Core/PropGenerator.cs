@@ -105,18 +105,10 @@ namespace TSTerrainGenerator.Core
                         continue;
                     }
 
-                    // 2b. Road & Slope obstacle clearing:
-                    //    - Strictly 0 props on road carriageway (IsRoad)
-                    //    - Automatically clear ALL natural obstacles (trees, bushes, rocks, flora, debris) from lateral
-                    //      cut/embankment slopes (IsRoadShoulder) unless explicitly painted by PropPaint brush.
-                    if (settings.PropsAvoidRoads)
-                    {
-                        if (cell.IsRoad)
-                            continue;
-
-                        if (cell.IsRoadShoulder && propMask < TerrainPaintOverlay.PropMaskAllBiome)
-                            continue;
-                    }
+                    // 2b. Road carriageway stays clear for travel unless manually painted by PropPaint brush;
+                    //     roadside shoulders & verges are NEVER banned — they transition smoothly via RoadsideVergePools!
+                    if (cell.IsRoad && propMask < TerrainPaintOverlay.PropMaskAllBiome)
+                        continue;
 
                     // 3. Neighbor inspection: max orthogonal slope, adjacent water kind, and near-land detection
                     int maxOrthoDelta = 0;
@@ -282,6 +274,28 @@ namespace TSTerrainGenerator.Core
                         expGrass *= 1.18f;
                     }
 
+                    // Smooth Roadside Verge Transition (eliminates bald strips along roads!):
+                    // - Inner verge (0 < RoadDistance <= 1.65): small pebbles, wildflowers, ferns & low bushes (0 giant trees/boulders).
+                    // - Outer blend (1.65 < RoadDistance <= 3.60): smooth feather from low verge flora/shrubs into full biome canopy.
+                    bool isNearRoadVerge = !cell.IsRoad && cell.RoadDistance > 0f && cell.RoadDistance <= 3.60f;
+                    float roadVergeBlendT = 1f; // 0 = 100% low roadside verge pool, 1 = 100% full biome pool
+                    if (isNearRoadVerge)
+                    {
+                        roadVergeBlendT = cell.RoadDistance <= 1.65f
+                            ? 0f
+                            : PerlinNoise2D.SmoothStep(1.65f, 3.60f, cell.RoadDistance);
+
+                        float vergeBushes = Math.Max(settings.TreesPerCell * 0.50f, 0.20f) * globalDensity * (0.55f + floraCluster * 0.45f);
+                        float vergeFlowers = Math.Max(settings.GrassPerCell * 0.92f, 0.55f * (settings.GrassPerCell > 0.01f ? 1f : 0f)) * globalDensity * grassBiomeMult * (0.65f + floraCluster * 0.45f);
+                        float vergePebbles = Math.Max(settings.RocksPerCell * 0.95f, 0.26f * (settings.RocksPerCell > 0.01f ? 1f : 0f)) * globalDensity * (0.60f + rockCluster * 0.45f);
+                        float vergeDebris = expDebris * 0.30f;
+
+                        expTrees = vergeBushes + (expTrees - vergeBushes) * roadVergeBlendT;
+                        expGrass = vergeFlowers + (expGrass - vergeFlowers) * roadVergeBlendT;
+                        expRocks = vergePebbles + (expRocks - vergePebbles) * roadVergeBlendT;
+                        expDebris = vergeDebris + (expDebris - vergeDebris) * roadVergeBlendT;
+                    }
+
                     // Apply painted PropPaint boost
                     PropCategory priorityCategory = PropCategory.AllBiome;
                     if (propMask == TerrainPaintOverlay.PropMaskAllBiome)
@@ -348,21 +362,52 @@ namespace TSTerrainGenerator.Core
                         var shorePool = isShoreline
                             ? PropCatalog.GetShorelinePropsForWaterKind(cell.ResolvedBiome, adjacentWaterKind, cat)
                             : null;
-                        if (biomePool.Count == 0 && (shorePool == null || shorePool.Count == 0))
+                        var vergePool = isNearRoadVerge
+                            ? PropCatalog.GetRoadsideVergeProps(cell.ResolvedBiome, cat)
+                            : null;
+
+                        if (biomePool.Count == 0 && (shorePool == null || shorePool.Count == 0) && (vergePool == null || vergePool.Count == 0))
                             continue;
 
                         for (int k = 0; k < desired && cellPlacedCount < maxPerCell; k++)
                         {
                             bool allowLarge = cellLargeCount < maxLargePerCell;
+                            bool cellAllowWideRocks = allowWideRocks;
+
+                            if (isNearRoadVerge && propMask < TerrainPaintOverlay.PropMaskAllBiome)
+                            {
+                                if (roadVergeBlendT <= 0.01f)
+                                {
+                                    // 1st tile bordering road: strictly low bushes, flowers, ferns & small pebbles (no tall trees / huge boulders)
+                                    allowLarge = false;
+                                    cellAllowWideRocks = false;
+                                }
+                                else
+                                {
+                                    float largeChance = roadVergeBlendT * roadVergeBlendT;
+                                    if (PerlinNoise2D.Hash01(settings.Seed, gx, gz, catSalt + 3 + k * 11) >= largeChance)
+                                    {
+                                        allowLarge = false;
+                                        cellAllowWideRocks = false;
+                                    }
+                                }
+                            }
+
                             IReadOnlyList<PropDef> pool = biomePool;
-                            if (shorePool != null && shorePool.Count > 0)
+                            if (vergePool != null && vergePool.Count > 0 && propMask < TerrainPaintOverlay.PropMaskAllBiome)
+                            {
+                                float vergePref = 1.0f - roadVergeBlendT * 0.92f;
+                                if (biomePool.Count == 0 || PerlinNoise2D.Hash01(settings.Seed, gx, gz, catSalt + 19 + k * 13) < vergePref)
+                                    pool = vergePool;
+                            }
+                            else if (shorePool != null && shorePool.Count > 0)
                             {
                                 float shorePref = adjacentWaterKind == WaterBodyKind.Sea ? 0.88f : 0.60f;
                                 if (biomePool.Count == 0 || PerlinNoise2D.Hash01(settings.Seed, gx, gz, catSalt + 13 + k * 7) < shorePref)
                                     pool = shorePool;
                             }
 
-                            var chosen = PickWeightedProp(pool, allowLarge, allowWideRocks, settings.Seed, gx, gz, catSalt + 29 + k * 23);
+                            var chosen = PickWeightedProp(pool, allowLarge, cellAllowWideRocks, settings.Seed, gx, gz, catSalt + 29 + k * 23);
                             if (chosen == null)
                                 continue;
 

@@ -1964,23 +1964,6 @@ namespace TSTerrainGenerator.UI
             var rulesTitle = UiFactory.CreateLabel(rulesCard, "ПРАВИЛА РАССТАНОВКИ И СТАТИСТИКА", 11f, UiTheme.Gold, true);
             UiFactory.FixHeight(rulesTitle.gameObject, 15f);
 
-            _propsAvoidRoadsToggleBtn = UiFactory.CreateButton(
-                rulesCard,
-                "[✓] Не ставить детали на дорогах",
-                UiTheme.BtnActiveTab,
-                UiTheme.Gold,
-                11f,
-                () =>
-                {
-                    _settings.PropsAvoidRoads = !_settings.PropsAvoidRoads;
-                    SyncControlsFromSettings();
-                    OnSettingsMutated(immediate: true);
-                },
-                false,
-                TextAlignmentOptions.MidlineLeft,
-                "PropsAvoidRoadsToggleBtn");
-            UiFactory.FixHeight(_propsAvoidRoadsToggleBtn.GameObject, 24f);
-
             _propsAvoidSteepSlopesToggleBtn = UiFactory.CreateButton(
                 rulesCard,
                 "[✓] Не ставить деревья на крутых обрывах",
@@ -2657,14 +2640,6 @@ namespace TSTerrainGenerator.UI
             SetSlider(_grassPerCellSlider, _settings.GrassPerCell, $"{_settings.GrassPerCell:0.00} шт/тайл");
             SetSlider(_rocksPerCellSlider, _settings.RocksPerCell, $"{_settings.RocksPerCell:0.00} шт/тайл");
             SetSlider(_debrisPerCellSlider, _settings.DebrisPerCell, $"{_settings.DebrisPerCell:0.00} шт/тайл");
-
-            if (_propsAvoidRoadsToggleBtn != null)
-            {
-                _propsAvoidRoadsToggleBtn.Label.text = _settings.PropsAvoidRoads
-                    ? "[✓] Не ставить детали на дорогах"
-                    : "[ ] Разрешить детали на дорогах";
-                HighlightToggleBtn(_propsAvoidRoadsToggleBtn, _settings.PropsAvoidRoads);
-            }
 
             if (_propsAvoidSteepSlopesToggleBtn != null)
             {

@@ -288,6 +288,7 @@ namespace TSTerrainGenerator.Core
         private static readonly PropDef[] EmptyProps = Array.Empty<PropDef>();
         private static readonly PropDef[] AllUniqueProps;
         private static readonly Dictionary<(BiomeId, PropCategory), PropDef[]> BiomePools;
+        private static readonly Dictionary<(BiomeId, PropCategory), PropDef[]> RoadsideVergePools;
         private static readonly Dictionary<PropCategory, PropDef[]> WaterPools;
         private static readonly Dictionary<(BiomeId, PropCategory), PropDef[]> ShorelinePools;
         private static readonly Dictionary<(WaterBodyKind, PropCategory), PropDef[]> WaterKindShorelinePools;
@@ -296,6 +297,7 @@ namespace TSTerrainGenerator.Core
         static PropCatalog()
         {
             BiomePools = new Dictionary<(BiomeId, PropCategory), PropDef[]>();
+            RoadsideVergePools = new Dictionary<(BiomeId, PropCategory), PropDef[]>();
             WaterPools = new Dictionary<PropCategory, PropDef[]>();
             ShorelinePools = new Dictionary<(BiomeId, PropCategory), PropDef[]>();
             WaterKindShorelinePools = new Dictionary<(WaterBodyKind, PropCategory), PropDef[]>();
@@ -452,6 +454,9 @@ namespace TSTerrainGenerator.Core
             // Curated underwater riverbed / lakebed / seabed pools (pebbles, weeds, seaweed, shells, sunken roots/logs, rare relics)
             BuildUnderwaterBedPools();
             foreach (var kv in UnderwaterBedPools) Collect(kv.Value);
+
+            BuildRoadsideVergePools();
+            foreach (var kv in RoadsideVergePools) Collect(kv.Value);
 
             Collect(AllBridgeStructuralProps);
 
@@ -618,6 +623,110 @@ namespace TSTerrainGenerator.Core
         {
             WaterBodyKind effectiveKind = waterKind == WaterBodyKind.None ? WaterBodyKind.River : waterKind;
             return UnderwaterBedPools.TryGetValue((biome, effectiveKind), out var arr) ? arr : EmptyProps;
+        }
+
+        private static void BuildRoadsideVergePools()
+        {
+            // Curated low roadside verge pools: small pebbles, wildflowers, ferns, low shrubs & subtle roots
+            // for a soft organic transition alongside roads (no bald strips, no giant trunks overhanging pavement).
+            foreach (BiomeId biome in Enum.GetValues(typeof(BiomeId)))
+            {
+                PropDef[] vergeBushes;
+                PropDef[] vergeFlora;
+                PropDef[] vergePebbles;
+                PropDef[] vergeDebris;
+
+                switch (biome)
+                {
+                    case BiomeId.Desert:
+                        vergeBushes = new[] { BushDead01, CactusStanding01 };
+                        vergeFlora = new[] { CactusRoundSingle, CactusRoundGroup };
+                        vergePebbles = new[] { DesertRockPile, RockPebbles01, RockSmall };
+                        vergeDebris = new[] { RubblePebbles, Root02 };
+                        break;
+
+                    case BiomeId.Snow:
+                        vergeBushes = new[] { BushDead01 };
+                        vergeFlora = new[] { Fern01, ForestPinecones };
+                        vergePebbles = new[] { SnowMound01, RockSmall, RockPebbles01, Crystal03 };
+                        vergeDebris = new[] { Root02, RubblePebbles };
+                        break;
+
+                    case BiomeId.RockyHighlands:
+                        vergeBushes = new[] { BushThorns01, BushDead01, BushBoxwood01 };
+                        vergeFlora = new[] { Fern01, BrushRose01, ForestPinecones };
+                        vergePebbles = new[] { RockPebbles01, RockSmall, MossRock01 };
+                        vergeDebris = new[] { RubblePebbles, Root02 };
+                        break;
+
+                    case BiomeId.Volcanic:
+                        vergeBushes = new[] { BushDead01 };
+                        vergeFlora = new[] { HellSpearV1, ShroomBulbs01, VinesThornsH01 };
+                        vergePebbles = new[] { RockPebbles01, CoalHeap };
+                        vergeDebris = new[] { LavaDebris, RubblePebbles };
+                        break;
+
+                    case BiomeId.Aberration:
+                        vergeBushes = new[] { BushThorns01 };
+                        vergeFlora = new[] { AberrationGrass, AberrationGrassSingle, ShroomHat01, Polips01 };
+                        vergePebbles = new[] { RockPebbles01, Crystal03 };
+                        vergeDebris = new[] { AberrationDecor03 };
+                        break;
+
+                    case BiomeId.Swamp:
+                        vergeBushes = new[] { BushWild01, BushThorns01 };
+                        vergeFlora = new[] { Fern01, Fern02, SwampHorsetail01, MushroomPatch01, VineFloor01 };
+                        vergePebbles = new[] { MossRock01, RockPebbles01, RockSmall };
+                        vergeDebris = new[] { Root02, Root01 };
+                        break;
+
+                    case BiomeId.Jungle:
+                        vergeBushes = new[] { BushBerry01, BushReg01, BushMedium, BushWild01 };
+                        vergeFlora = new[] { PlumeriaFlower, Fern01, Fern02, JunglePlant01, JunglePhilodendron, VineFloor01 };
+                        vergePebbles = new[] { RockPebbles01, RockSmall, MossRock01 };
+                        vergeDebris = new[] { Root02, Root01 };
+                        break;
+
+                    case BiomeId.Forest:
+                        vergeBushes = new[] { BushBerry01, BushReg01, BushMedium, BushBoxwood01 };
+                        vergeFlora = new[] { PlumeriaFlower, BrushRose01, Fern01, Fern02, MushroomPatch01, MushroomPatch02, ForestPinecones };
+                        vergePebbles = new[] { RockPebbles01, RockSmall, MossRock01 };
+                        vergeDebris = new[] { Root02, RubblePebbles };
+                        break;
+
+                    case BiomeId.AncientRuins:
+                        vergeBushes = new[] { BushBoxwood01, BushBerry01, BushReg01, BushThorns01 };
+                        vergeFlora = new[] { BrushRose01, PlumeriaFlower, Fern01, VineFloor01, MushroomPatch03 };
+                        vergePebbles = new[] { RockPebbles01, RockSmall, MossRock01 };
+                        vergeDebris = new[] { RubblePebbles, Root02 };
+                        break;
+
+                    case BiomeId.Grassland:
+                    default:
+                        vergeBushes = new[] { BushBerry01, BushReg01, BushBoxwood01, BushMedium };
+                        vergeFlora = new[] { PlumeriaFlower, BrushRose01, CherryPetals01, Fern01, Fern02 };
+                        vergePebbles = new[] { RockPebbles01, RockSmall, MossRock01 };
+                        vergeDebris = new[] { Root02, RubblePebbles };
+                        break;
+                }
+
+                RoadsideVergePools[(biome, PropCategory.Trees)] = vergeBushes;
+                RoadsideVergePools[(biome, PropCategory.Grass)] = vergeFlora;
+                RoadsideVergePools[(biome, PropCategory.Rocks)] = vergePebbles;
+                RoadsideVergePools[(biome, PropCategory.Debris)] = vergeDebris;
+
+                var all = new List<PropDef>(vergeBushes.Length + vergeFlora.Length + vergePebbles.Length + vergeDebris.Length);
+                all.AddRange(vergeBushes);
+                all.AddRange(vergeFlora);
+                all.AddRange(vergePebbles);
+                all.AddRange(vergeDebris);
+                RoadsideVergePools[(biome, PropCategory.AllBiome)] = all.ToArray();
+            }
+        }
+
+        public static IReadOnlyList<PropDef> GetRoadsideVergeProps(BiomeId biome, PropCategory category)
+        {
+            return RoadsideVergePools.TryGetValue((biome, category), out var arr) ? arr : EmptyProps;
         }
 
         public static IReadOnlyList<PropDef> GetRoadCutRetainingProps(BiomeId biome, bool deepCut)
