@@ -63,10 +63,11 @@ namespace TSTerrainGenerator.Core
         public const int MaxGridSize2x2 = 256; // 256x256 2x2 tiles = 512x512 standard 1x1 tiles (512x512 world units)
         public const int RecommendedMaxPropsPerCell = 3;
 
-        // Default Multi-Biome mask: Grassland, Forest, Jungle, Desert, Snow, Swamp, RockyHighlands
+        // Default Multi-Biome mask: Grassland, Forest, Taiga, Jungle, Desert, Snow, Swamp, RockyHighlands
         public const uint DefaultMultiBiomeMask =
             (1u << (int)BiomeId.Grassland) |
             (1u << (int)BiomeId.Forest) |
+            (1u << (int)BiomeId.Taiga) |
             (1u << (int)BiomeId.Jungle) |
             (1u << (int)BiomeId.Desert) |
             (1u << (int)BiomeId.Snow) |

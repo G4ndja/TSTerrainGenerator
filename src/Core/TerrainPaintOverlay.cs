@@ -94,7 +94,7 @@ namespace TSTerrainGenerator.Core
         /// <summary>Accumulated smooth-brush influence mask in [0, 1] for inspection/diagnostics.</summary>
         public float[,] SmoothBlendMask { get; private set; }
 
-        /// <summary>Biome override per cell: -1 = procedural, 0..9 = (sbyte)BiomeId.</summary>
+        /// <summary>Biome override per cell: -1 = procedural, 0..10 = (sbyte)BiomeId.</summary>
         public sbyte[,] BiomeOverride { get; private set; }
 
         /// <summary>Manual road mask per cell: 0 = none (allow auto-road), 1 = painted road, 2 = explicitly erased road.</summary>

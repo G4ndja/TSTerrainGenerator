@@ -31,6 +31,7 @@ namespace TSTerrainGenerator.Core
         public bool IsLarge { get; }
         public bool AllowOnWater { get; }
         public bool ShorelineOnly { get; }
+        public bool IsModularTaigaPine { get; }
 
         public PropDef(
             string guid,
@@ -43,7 +44,8 @@ namespace TSTerrainGenerator.Core
             float weight,
             bool isLarge = false,
             bool allowOnWater = false,
-            bool shorelineOnly = false)
+            bool shorelineOnly = false,
+            bool isModularTaigaPine = false)
         {
             Guid = guid;
             AssetId = System.Guid.Parse(guid);
@@ -57,6 +59,7 @@ namespace TSTerrainGenerator.Core
             IsLarge = isLarge;
             AllowOnWater = allowOnWater;
             ShorelineOnly = shorelineOnly;
+            IsModularTaigaPine = isModularTaigaPine;
         }
     }
 
@@ -254,6 +257,33 @@ namespace TSTerrainGenerator.Core
         public static readonly PropDef BridgeStonePier2m = new PropDef("3e3b2d05-baf8-4140-88f1-88b13c6e35b4", "castle pillar", "Каменный бык моста (2м)", PropCategory.Debris, 0.32f, 2.00f, 0f, 1.0f);
         public static readonly PropDef BridgeEntryTorch = new PropDef("b2186aee-55e9-4001-b454-264e2c55a8e0", "Harbor beach torch 01", "Факел у входа на мост", PropCategory.Debris, 0.22f, 1.53f, 0f, 0.45f);
 
+        // --- F. Stackable Modular Conifer Parts for Custom Taiga Trees (Stump + 0..3 Middle Logs + 1..3 Nested Tops) ---
+        public static readonly PropDef PineStackStump = new PropDef("e5a66bdc-37cc-4317-b4c6-a1b88c3392e9", "Stackable Pine Stump", "Основание таёжной сосны", PropCategory.Trees, 0.52f, 1.30f, -0.01f, 1.0f, isLarge: true);
+        public static readonly PropDef PineStackMid01 = new PropDef("bb8472c0-6690-4879-9afc-147ee7741b43", "Stackable Pine Middle 01", "Ствол сосны 1", PropCategory.Trees, 0.31f, 1.30f, 0f, 1.0f, isLarge: true);
+        public static readonly PropDef PineStackMid02 = new PropDef("11d81942-7c92-437a-841b-a6760d5e907e", "Stackable Pine Middle 02", "Ствол сосны 2 (с сучком)", PropCategory.Trees, 0.38f, 1.30f, 0f, 1.0f, isLarge: true);
+        public static readonly PropDef PineStackMid03 = new PropDef("14cf49de-999e-41cb-a617-7b0b9c10b1a4", "Stackable Pine Middle 03", "Ствол сосны 3", PropCategory.Trees, 0.30f, 1.30f, 0f, 1.0f, isLarge: true);
+        public static readonly PropDef PineStackMid04 = new PropDef("ee63836f-b03a-428b-8fb9-9848595124a4", "Stackable Pine Middle 04", "Ствол сосны 4 (с лапами)", PropCategory.Trees, 0.55f, 1.30f, 0f, 1.0f, isLarge: true);
+        public static readonly PropDef PineStackMid05 = new PropDef("4b4ffc04-4534-4924-84d4-9f3b9e438d81", "Stackable Pine Middle 05", "Ствол сосны 5 (с ветвями)", PropCategory.Trees, 0.43f, 1.30f, 0f, 1.0f, isLarge: true);
+        public static readonly PropDef PineStackTop = new PropDef("3f883945-6d03-4a4b-a1bb-511213c3b9da", "Stackable Pine Top", "Ярус кроны ели", PropCategory.Trees, 0.74f, 2.42f, 0f, 1.0f, isLarge: true);
+
+        public static readonly PropDef[] PineStackBareTrunks = { PineStackMid01, PineStackMid02, PineStackMid03 };
+        public static readonly PropDef[] PineStackUpperTrunks = { PineStackMid05, PineStackMid04, PineStackMid05, PineStackMid01, PineStackMid02 };
+
+        private static readonly PropDef[] AllStackablePineParts =
+        {
+            PineStackStump, PineStackMid01, PineStackMid02, PineStackMid03, PineStackMid04, PineStackMid05, PineStackTop
+        };
+
+        // Dedicated Taiga conifer & dark undergrowth entries (weighted so >85% of Taiga tree spawns are tall conifers!)
+        public static readonly PropDef ModularTaigaPine = new PropDef("3f883945-6d03-4a4b-a1bb-511213c3b9da", "Stackable Pine Top", "Модульная таёжная ель/сосна", PropCategory.Trees, 0.56f, 6.20f, 0f, 4.60f, isLarge: true, isModularTaigaPine: true);
+        private static readonly PropDef TaigaPineSapling = new PropDef("3f883945-6d03-4a4b-a1bb-511213c3b9da", "Stackable Pine Top", "Молодая таёжная ёлка", PropCategory.Trees, 0.56f, 2.42f, 0f, 0.65f, isLarge: true);
+        private static readonly PropDef TaigaDarkCypress = new PropDef("63b75cb6-2493-4364-8acb-9343304adaf6", "cypress_tree_01", "Узкая пихта", PropCategory.Trees, 0.38f, 3.91f, 0f, 0.42f, isLarge: true);
+        private static readonly PropDef TaigaDeadSnag = new PropDef("afc09e2f-3673-4f91-b8b1-5b9df1537da6", "Dead Tree 02", "Тёмный сухостой", PropCategory.Trees, 0.48f, 2.51f, 0f, 0.07f, isLarge: true);
+        private static readonly PropDef TaigaBushThorns = new PropDef("d567b809-14d9-4724-8ecc-d7e501ee61cc", "bush_thorns_01", "Таёжный терновник", PropCategory.Trees, 0.52f, 1.04f, 0f, 0.30f, isLarge: false);
+        private static readonly PropDef TaigaBushBoxwood = new PropDef("102b7dd6-26db-4584-96e9-bb2b3acffcac", "boxwood_wild_01", "Тёмный кустарник", PropCategory.Trees, 0.48f, 1.00f, 0f, 0.24f, isLarge: false);
+        private static readonly PropDef TaigaBushBerry = new PropDef("01ec8a0f-2971-4ddb-9612-98ce6c2d315e", "bush_berry_01", "Таёжный ягодник", PropCategory.Trees, 0.35f, 0.60f, 0f, 0.20f, isLarge: false);
+        private static readonly PropDef TaigaBushDead = new PropDef("c3aa7f07-217c-4f99-81c6-6137637692c7", "Dead Bush 01", "Сухой валежник", PropCategory.Trees, 0.42f, 0.75f, 0f, 0.16f, isLarge: false);
+
         private static readonly PropDef[] AllBridgeStructuralProps =
         {
             BridgeWoodRailing2m, BridgeHarborRailing2m, BridgeStoneParapet2m, BridgeStoneRopeFence2m,
@@ -316,6 +346,14 @@ namespace TSTerrainGenerator.Core
                 grass: new[] { ForestPinecones, MushroomPatch01, MushroomPatch02, MushroomPatch03, MapleLeaves01, MapleLeaves02, Fern01, Fern02 },
                 rocks: new[] { MossRock01, RockSmall, RockPebbles01, BoulderLarge },
                 debris: new[] { LogWithMoss, PineStump, PineChopped, TreeMushroomChopped, Root01, Root02, WoodPile, LogPile, DirtPile });
+
+            // Taiga (Тайга): dense dark boreal conifer forest — towering custom modular stacked pines/spruces,
+            // dark pinecones, ferns, horsetail, brown forest mushrooms, mossy boulders & dark fallen conifer trunks (0 bright flowers/maple leaves!)
+            RegisterBiome(BiomeId.Taiga,
+                trees: new[] { ModularTaigaPine, TaigaPineSapling, TaigaDarkCypress, TaigaDeadSnag, TaigaBushThorns, TaigaBushBoxwood, TaigaBushBerry, TaigaBushDead },
+                grass: new[] { ForestPinecones, Fern01, Fern02, SwampHorsetail01, MushroomPatch02, MushroomPatch03, VinesThornsH01 },
+                rocks: new[] { MossRock01, RockPebbles01, RockSmall, BoulderLarge, RockMossyLarge, RockLarge02 },
+                debris: new[] { PineChopped, PineStump, TreeMushroomChopped, Root01, Root02, Root03, WoodPile, LogPile, DirtPile, AnimalBone01 });
 
             // Jungle (Джунгли): untouched lush tropical biome
             RegisterBiome(BiomeId.Jungle,
@@ -410,9 +448,11 @@ namespace TSTerrainGenerator.Core
                         ? new[] { TreeSwampTop, TreeDead02 }
                         : biome == BiomeId.Snow
                             ? new[] { TreePineSnow, BushDead01 }
-                            : biome == BiomeId.Forest
-                                ? new[] { TreeOak01, TreePineGreen, BushWild01 }
-                                : new[] { BushWild01, TreeSwampTop };
+                            : biome == BiomeId.Taiga
+                                ? new[] { ModularTaigaPine, TaigaPineSapling, TaigaBushThorns }
+                                : biome == BiomeId.Forest
+                                    ? new[] { TreeOak01, TreePineGreen, BushWild01 }
+                                    : new[] { BushWild01, TreeSwampTop };
 
                 PropDef[] shoreGrass = biome == BiomeId.Volcanic
                     ? new[] { HellSpearV1, VinesThornsH01 }
@@ -432,7 +472,9 @@ namespace TSTerrainGenerator.Core
                     ? new[] { ShellsSet03, Barnacles01, DesertPottery, Barrel }
                     : biome == BiomeId.Swamp
                         ? new[] { LogWithMoss, Root01, Root02, WoodPile }
-                        : new[] { Barnacles01, ShellsSet03, LogWithMoss, Barrel, BrokenBarrel };
+                        : biome == BiomeId.Taiga
+                            ? new[] { PineChopped, PineStump, Root01, Root02, WoodPile }
+                            : new[] { Barnacles01, ShellsSet03, LogWithMoss, Barrel, BrokenBarrel };
 
                 RegisterShoreline(biome, shoreTrees, shoreGrass, shoreRocks, shoreDebris);
             }
@@ -460,6 +502,7 @@ namespace TSTerrainGenerator.Core
             foreach (var kv in RoadsideVergePools) Collect(kv.Value);
 
             Collect(AllBridgeStructuralProps);
+            Collect(AllStackablePineParts);
 
             AllUniqueProps = unique.ToArray();
         }
@@ -503,6 +546,12 @@ namespace TSTerrainGenerator.Core
                 RockPebbles01, RockSmall, RubblePebbles, Crystal03, Root02, PineChopped, BonePile01
             };
 
+            var taigaBed = new[]
+            {
+                RockPebbles01, RockSmall, MossRock01, RubblePebbles, Fern01, SwampHorsetail01, SwampHorsetail02,
+                PineChopped, Root01, Root02, ClamMedium
+            };
+
             var aberrationBed = new[]
             {
                 RockPebbles01, Polips01, ShroomHat01, Crystal03, AberrationDecor03, BonePile01, SkullPile
@@ -536,6 +585,9 @@ namespace TSTerrainGenerator.Core
                             break;
                         case BiomeId.Snow:
                             pool = isMarine ? seaCoastal : snowBed;
+                            break;
+                        case BiomeId.Taiga:
+                            pool = wk == WaterBodyKind.Sea ? seaCoastal : taigaBed;
                             break;
                         case BiomeId.Aberration:
                             pool = aberrationBed;
@@ -693,6 +745,13 @@ namespace TSTerrainGenerator.Core
                         vergeFlora = new[] { PlumeriaFlower, BrushRose01, Fern01, Fern02, MushroomPatch01, MushroomPatch02, ForestPinecones };
                         vergePebbles = new[] { RockPebbles01, RockSmall, MossRock01 };
                         vergeDebris = new[] { Root02, RubblePebbles };
+                        break;
+
+                    case BiomeId.Taiga:
+                        vergeBushes = new[] { TaigaBushThorns, TaigaBushBoxwood, TaigaBushBerry, TaigaBushDead };
+                        vergeFlora = new[] { ForestPinecones, Fern01, Fern02, SwampHorsetail01, MushroomPatch02, MushroomPatch03 };
+                        vergePebbles = new[] { RockPebbles01, MossRock01, RockSmall };
+                        vergeDebris = new[] { Root02, RubblePebbles, PineChopped };
                         break;
 
                     case BiomeId.AncientRuins:

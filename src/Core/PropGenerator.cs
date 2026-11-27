@@ -228,7 +228,12 @@ namespace TSTerrainGenerator.Core
                         out float rockBiomeMult,
                         out float debrisBiomeMult);
 
-                    float forestCluster = PerlinNoise2D.SmoothStep(0.26f, 0.82f, forestNoise.SampleFbm01(gx, gz, 14f, 3, 0.5f, 2.0f)) * 2.1f;
+                    float rawTreeNoise = forestNoise.SampleFbm01(gx, gz, 14f, 3, 0.5f, 2.0f);
+                    // Taiga maintains a dense continuous boreal wall of conifers (no wide bald meadow clearings),
+                    // while deciduous/temperate biomes keep organic glades & groves.
+                    float forestCluster = cell.ResolvedBiome == BiomeId.Taiga
+                        ? (0.72f + PerlinNoise2D.SmoothStep(0.14f, 0.78f, rawTreeNoise) * 1.55f)
+                        : (PerlinNoise2D.SmoothStep(0.26f, 0.82f, rawTreeNoise) * 2.1f);
                     float floraCluster = 0.25f + floraNoise.SampleFbm01(gx, gz, 9f, 2, 0.5f, 2.0f) * 1.55f;
                     float rockCluster = PerlinNoise2D.SmoothStep(0.28f, 0.84f, rockNoise.SampleFbm01(gx, gz, 11f, 2, 0.5f, 2.0f)) * 1.95f;
                     float debrisCluster = 0.20f + debrisNoise.SampleFbm01(gx, gz, 10f, 2, 0.5f, 2.0f) * 1.65f;
@@ -288,6 +293,7 @@ namespace TSTerrainGenerator.Core
                         expRocks *= adjacentWaterKind == WaterBodyKind.Stream ? 1.32f : 1.18f;
 
                         bool woodlandOrBog = cell.ResolvedBiome == BiomeId.Forest ||
+                                             cell.ResolvedBiome == BiomeId.Taiga ||
                                              cell.ResolvedBiome == BiomeId.Jungle ||
                                              cell.ResolvedBiome == BiomeId.Swamp;
                         if (adjacentWaterKind != WaterBodyKind.Stream)
@@ -396,9 +402,13 @@ namespace TSTerrainGenerator.Core
                         if (biomePool.Count == 0 && (shorePool == null || shorePool.Count == 0) && (vergePool == null || vergePool.Count == 0))
                             continue;
 
+                        int cellMaxLarge = (cell.ResolvedBiome == BiomeId.Taiga && maxPerCell >= 2)
+                            ? Math.Min(2, maxPerCell)
+                            : maxLargePerCell;
+
                         for (int k = 0; k < desired && cellPlacedCount < maxPerCell; k++)
                         {
-                            bool allowLarge = cellLargeCount < maxLargePerCell;
+                            bool allowLarge = cellLargeCount < cellMaxLarge;
                             bool cellAllowWideRocks = allowWideRocks;
 
                             if (isNearRoadVerge && propMask < TerrainPaintOverlay.PropMaskAllBiome)
@@ -456,15 +466,32 @@ namespace TSTerrainGenerator.Core
                                 if (chosen.IsLarge)
                                     cellLargeCount++;
 
-                                result.Props.Add(placement);
-                                uniquePropGuids.Add(placement.AssetId);
-
-                                switch (placement.Category)
+                                if (chosen.IsModularTaigaPine)
                                 {
-                                    case PropCategory.Trees: result.TreePropCount++; break;
-                                    case PropCategory.Grass: result.GrassPropCount++; break;
-                                    case PropCategory.Rocks: result.RockPropCount++; break;
-                                    case PropCategory.Debris: result.DebrisPropCount++; break;
+                                    EmitModularTaigaPine(
+                                        result,
+                                        gx,
+                                        gz,
+                                        placement.RelX,
+                                        surfaceTopY,
+                                        placement.RelZ,
+                                        placement.RotationCode,
+                                        settings.Seed,
+                                        catSalt + 600 + k * 43,
+                                        uniquePropGuids);
+                                }
+                                else
+                                {
+                                    result.Props.Add(placement);
+                                    uniquePropGuids.Add(placement.AssetId);
+
+                                    switch (placement.Category)
+                                    {
+                                        case PropCategory.Trees: result.TreePropCount++; break;
+                                        case PropCategory.Grass: result.GrassPropCount++; break;
+                                        case PropCategory.Rocks: result.RockPropCount++; break;
+                                        case PropCategory.Debris: result.DebrisPropCount++; break;
+                                    }
                                 }
 
                                 dominantPreviewCat = UpdateDominantPreviewCategory(dominantPreviewCat, placement.Category);
@@ -479,6 +506,158 @@ namespace TSTerrainGenerator.Core
 
             result.TotalPropCount = result.Props.Count;
             result.UniquePropAssetCount = uniquePropGuids.Count;
+        }
+
+        /// <summary>
+        /// Assembles a procedural multi-piece custom Taiga conifer at (relX, relZ):
+        /// 1) Base: Stackable Pine Stump grounded at surfaceTopY.
+        /// 2) Trunk: 0..3 Stackable Pine Middle logs (1.24u pitch for 0.06u seamless socket overlap; bare bark below, sprigged bark under crown).
+        /// 3) Crown: 1..3 Stackable Pine Top cones nested INTO each other (1.16u..1.36u pitch across 2.42u cones = ~48% overlap, NEVER tip-to-base!)
+        ///    with alternating 15-degree whorl rotations for rich organic boreal silhouettes.
+        /// </summary>
+        private static void EmitModularTaigaPine(
+            TerrainGenerationResult result,
+            int gx,
+            int gz,
+            float relX,
+            float surfaceTopY,
+            float relZ,
+            byte baseRotCode,
+            int seed,
+            int baseSalt,
+            HashSet<Guid> uniquePropGuids)
+        {
+            float archRoll = PerlinNoise2D.Hash01(seed, gx, gz, baseSalt + 3);
+            int middleCount;
+            int topCount;
+
+            if (archRoll < 0.12f)
+            {
+                // Compact young spruce on mossy stump: Stump + 0 Middle + 2 nested Tops (~4.7m)
+                middleCount = 0;
+                topCount = 2;
+            }
+            else if (archRoll < 0.20f)
+            {
+                // Slender young pine: Stump + 1 Middle + 1 Top (~4.7m)
+                middleCount = 1;
+                topCount = 1;
+            }
+            else if (archRoll < 0.50f)
+            {
+                // Classic medium Taiga pine: Stump + 1 Middle + 2 nested Tops (~6.0m)
+                middleCount = 1;
+                topCount = 2;
+            }
+            else if (archRoll < 0.76f)
+            {
+                // Lush full-crown Taiga spruce (exact screenshot archetype!): Stump + 1 Middle + 3 nested Tops (~7.2m)
+                middleCount = 1;
+                topCount = 3;
+            }
+            else if (archRoll < 0.91f)
+            {
+                // Tall timber pine: Stump + 2 Middles + 2 nested Tops (~7.2m)
+                middleCount = 2;
+                topCount = 2;
+            }
+            else if (archRoll < 0.98f)
+            {
+                // Old-growth Taiga giant: Stump + 2 Middles + 3 nested Tops (~8.5m)
+                middleCount = 2;
+                topCount = 3;
+            }
+            else
+            {
+                // Ancient boreal monarch: Stump + 3 Middles + 3 nested Tops (~9.7m)
+                middleCount = 3;
+                topCount = 3;
+            }
+
+            // 1. Grounded Stump (Height = 1.30u)
+            AddTreePartPlacement(
+                result,
+                PropCatalog.PineStackStump,
+                gx,
+                gz,
+                relX,
+                surfaceTopY + PropCatalog.PineStackStump.EmbedY,
+                relZ,
+                baseRotCode,
+                uniquePropGuids);
+
+            // 2. Varied Middle Trunk Logs (Height = 1.30u, stepped by 1.24u for 0.06u seamless socket into piece below)
+            const float TrunkStepY = 1.24f;
+            for (int m = 0; m < middleCount; m++)
+            {
+                bool isTopmostTrunk = (m == middleCount - 1);
+                PropDef[] midPool = isTopmostTrunk ? PropCatalog.PineStackUpperTrunks : PropCatalog.PineStackBareTrunks;
+                int midIdx = (int)((uint)(PerlinNoise2D.Hash01(seed, gx, gz, baseSalt + 17 + m * 13) * midPool.Length) % (uint)midPool.Length);
+                PropDef midDef = midPool[midIdx];
+
+                int rotStep = 5 + (int)((uint)(PerlinNoise2D.Hash01(seed, gx, gz, baseSalt + 29 + m * 19) * 11f) % 11u);
+                byte midRot = (byte)((baseRotCode + (m + 1) * rotStep) % 24);
+                float midY = surfaceTopY + TrunkStepY * (m + 1);
+
+                AddTreePartPlacement(result, midDef, gx, gz, relX, midY, relZ, midRot, uniquePropGuids);
+            }
+
+            // 3. Nested Crown Cones (Stackable Pine Top, Height = 2.42u):
+            //    First cone sockets 0.18u onto the top of the trunk; each upper cone steps up by 1.16u..1.36u
+            //    so ~48% (1.06u..1.26u) of each 2.42u cone nests INSIDE the cone beneath it (never stacked tip-to-base!).
+            float trunkTopY = surfaceTopY + 1.29f + middleCount * TrunkStepY;
+            float firstTopY = Math.Max(surfaceTopY + 0.65f, trunkTopY - 0.18f);
+            float crownStepY = 1.16f + PerlinNoise2D.Hash01(seed, gx, gz, baseSalt + 71) * 0.20f;
+
+            int crownRot = (baseRotCode + 3) % 24;
+            for (int t = 0; t < topCount; t++)
+            {
+                float topY = firstTopY + t * crownStepY;
+                if (t > 0)
+                {
+                    int twist = 5 + (int)((uint)(PerlinNoise2D.Hash01(seed, gx, gz, baseSalt + 89 + t * 23) * 6f) % 6u);
+                    crownRot = (crownRot + twist) % 24;
+                }
+
+                AddTreePartPlacement(
+                    result,
+                    PropCatalog.PineStackTop,
+                    gx,
+                    gz,
+                    relX,
+                    topY,
+                    relZ,
+                    (byte)crownRot,
+                    uniquePropGuids);
+            }
+        }
+
+        private static void AddTreePartPlacement(
+            TerrainGenerationResult result,
+            PropDef part,
+            int gx,
+            int gz,
+            float x,
+            float y,
+            float z,
+            byte rotCode,
+            HashSet<Guid> uniquePropGuids)
+        {
+            var placement = new PropPlacement
+            {
+                AssetId = part.AssetId,
+                GridX = gx,
+                GridZ = gz,
+                RelX = x,
+                RelY = (float)Math.Round(Math.Max(0f, y) * 100f) / 100f,
+                RelZ = z,
+                RotationCode = rotCode,
+                Category = PropCategory.Trees,
+                AssetName = part.AssetName
+            };
+            result.Props.Add(placement);
+            uniquePropGuids.Add(placement.AssetId);
+            result.TreePropCount++;
         }
 
         private static void TryPlaceUnderwaterBedProp(
@@ -1182,6 +1361,10 @@ namespace TSTerrainGenerator.Core
                 case BiomeId.Forest:
                     // Dense lush woodland: abundant trees, mushrooms, pinecones, logs & stumps
                     trees = 1.65f; grass = 1.35f; rocks = 0.50f; debris = 1.25f;
+                    break;
+                case BiomeId.Taiga:
+                    // Boreal conifer Taiga: substantially denser standing trees than Forest, dark mossy rocks, pinecones & fallen trunks
+                    trees = 3.45f; grass = 1.05f; rocks = 0.72f; debris = 1.18f;
                     break;
                 case BiomeId.Jungle:
                     trees = 1.65f; grass = 1.55f; rocks = 0.60f; debris = 1.10f;

@@ -14,7 +14,8 @@ namespace TSTerrainGenerator.Core
         Volcanic = 6,
         AncientRuins = 7,
         Aberration = 8,
-        Forest = 9
+        Forest = 9,
+        Taiga = 10
     }
 
     public readonly struct RgbColor
@@ -122,12 +123,12 @@ namespace TSTerrainGenerator.Core
     }
 
     /// <summary>
-    /// Catalog of verified built-in 2x2 surface tiles from TaleSpire's content packs, grouped into 10 biomes.
+    /// Catalog of verified built-in 2x2 surface tiles from TaleSpire's content packs, grouped into 11 biomes.
     /// Every tile in this catalog has a 2x2 footprint (m_Extent.x = 1.0, m_Extent.z = 1.0) and flat floor thickness (0.5u).
     /// </summary>
     public static class BiomeCatalog
     {
-        public const int BiomeCount = 10;
+        public const int BiomeCount = 11;
 
         public static bool IsValidBiomeId(int rawId) => rawId >= 0 && rawId < BiomeCount;
 
@@ -361,6 +362,64 @@ namespace TSTerrainGenerator.Core
                         minElevationNorm: 0.0f,
                         maxElevationNorm: 0.55f,
                         new RgbColor(102, 80, 54))
+                }),
+
+            new BiomeDefinition(
+                BiomeId.Taiga,
+                "Хвойная Тайга",
+                "Тайга",
+                "Густой тёмный хвойный бор: высокие модульные ели и сосны, тёмный мшистый грунт, хвоя и сланец (2x2).",
+                new RgbColor(20, 68, 52),
+                idealTemperature: 0.26f,
+                idealMoisture: 0.66f,
+                idealElevation: 0.56f,
+                new[]
+                {
+                    new SurfaceTile2x2Def(
+                        "126e3c30-8188-4bd0-9288-493ea00679c3",
+                        "Swamp floor 2x2",
+                        "Тёмный мшистый грунт (2x2)",
+                        BiomeId.Taiga,
+                        weight: 0.40f,
+                        minElevationNorm: 0.0f,
+                        maxElevationNorm: 1.0f,
+                        new RgbColor(28, 58, 44)),
+                    new SurfaceTile2x2Def(
+                        "231d8abb-9fa5-4e49-92e1-bd38f0bcf9b5",
+                        "Jungle floor 2x2 03",
+                        "Хвойная подстилка (2x2)",
+                        BiomeId.Taiga,
+                        weight: 0.28f,
+                        minElevationNorm: 0.0f,
+                        maxElevationNorm: 0.92f,
+                        new RgbColor(22, 66, 48)),
+                    new SurfaceTile2x2Def(
+                        "d52cfe32-67b6-4717-a2cf-e59a44822f17",
+                        "Tilled Earth",
+                        "Тёмная таёжная почва (2x2)",
+                        BiomeId.Taiga,
+                        weight: 0.16f,
+                        minElevationNorm: 0.0f,
+                        maxElevationNorm: 0.85f,
+                        new RgbColor(68, 52, 38)),
+                    new SurfaceTile2x2Def(
+                        "0fc0a09b-35fa-4d8f-9397-3639f4404b8a",
+                        "bg_floor_2x2_01",
+                        "Северный тёмный сланец (2x2)",
+                        BiomeId.Taiga,
+                        weight: 0.11f,
+                        minElevationNorm: 0.48f,
+                        maxElevationNorm: 1.0f,
+                        new RgbColor(66, 72, 82)),
+                    new SurfaceTile2x2Def(
+                        "cc35e061-a0ff-49be-a512-abcf0148aec2",
+                        "Swamp floor 2x2 puddle",
+                        "Таёжная мшистая низина (2x2)",
+                        BiomeId.Taiga,
+                        weight: 0.05f,
+                        minElevationNorm: 0.0f,
+                        maxElevationNorm: 0.32f,
+                        new RgbColor(34, 64, 58))
                 }),
 
             new BiomeDefinition(
@@ -859,6 +918,14 @@ namespace TSTerrainGenerator.Core
                         return microNoise01 < 0.52f ? ShoreGravelPebble : (microNoise01 < 0.84f ? ShoreRiverRock : ShoreDarkSlate);
                     return ShoreGravelPebble;
                 }
+                if (biomeId == BiomeId.Taiga)
+                {
+                    if (seaProgress < 0.36f)
+                        return microNoise01 < 0.46f ? ShoreDarkSlate : (microNoise01 < 0.80f ? ShoreGravelPebble : ShoreRiverRock);
+                    if (seaProgress < 0.75f)
+                        return microNoise01 < 0.58f ? ShoreGravelPebble : (microNoise01 < 0.84f ? ShoreDarkSlate : ShoreWetMudMoss);
+                    return microNoise01 < 0.62f ? ShoreWetMudMoss : ShoreGravelPebble;
+                }
                 if (biomeId == BiomeId.RockyHighlands)
                 {
                     if (patchNoise01 > 0.48f && seaProgress < 0.55f)
@@ -960,6 +1027,15 @@ namespace TSTerrainGenerator.Core
                         return microNoise01 < 0.65f ? ShoreGravelPebble : ShoreSandDamp;
                     return microNoise01 < 0.46f ? ShoreWetMudMoss : (microNoise01 < 0.78f ? ShoreGravelPebble : ShoreDampEarth);
 
+                case BiomeId.Taiga:
+                    if (outerFringe)
+                        return microNoise01 < 0.58f ? ShoreWetMudMoss : ShoreDampEarth;
+                    if (isFlushLittoral && waterKind == WaterBodyKind.Lake && microNoise01 < 0.30f)
+                        return ShorePuddleEdge;
+                    if (patchNoise01 > 0.52f)
+                        return microNoise01 < 0.55f ? ShoreDarkSlate : ShoreGravelPebble;
+                    return microNoise01 < 0.48f ? ShoreWetMudMoss : (microNoise01 < 0.80f ? ShoreGravelPebble : ShoreDarkSlate);
+
                 case BiomeId.Jungle:
                     if (waterKind == WaterBodyKind.Lake || waterKind == WaterBodyKind.Natural)
                     {
@@ -1046,6 +1122,13 @@ namespace TSTerrainGenerator.Core
                     if (depth == 2)
                         return microNoise01 < 0.45f ? ShoreGravelPebble : (microNoise01 < 0.80f ? ShoreWetMudMoss : ShoreRiverRock);
                     return microNoise01 < 0.55f ? ShoreWetMudMoss : ShoreDarkSlate;
+
+                case BiomeId.Taiga:
+                    if (depth == 1)
+                        return microNoise01 < 0.46f ? ShoreGravelPebble : (microNoise01 < 0.80f ? ShoreWetMudMoss : ShoreDarkSlate);
+                    if (depth == 2)
+                        return microNoise01 < 0.50f ? ShoreDarkSlate : (microNoise01 < 0.82f ? ShoreWetMudMoss : ShoreRiverRock);
+                    return microNoise01 < 0.65f ? ShoreDarkSlate : ShoreRiverRock;
 
                 case BiomeId.Jungle:
                     if (depth == 1)

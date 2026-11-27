@@ -1206,7 +1206,7 @@ namespace TSTerrainGenerator.UI
             CreateMultiBiomePresetButton(
                 multiPresetsRow,
                 "Север",
-                (1u << (int)BiomeId.Snow) | (1u << (int)BiomeId.Forest) | (1u << (int)BiomeId.RockyHighlands) | (1u << (int)BiomeId.Grassland));
+                (1u << (int)BiomeId.Snow) | (1u << (int)BiomeId.Taiga) | (1u << (int)BiomeId.Forest) | (1u << (int)BiomeId.RockyHighlands) | (1u << (int)BiomeId.Grassland));
             CreateMultiBiomePresetButton(
                 multiPresetsRow,
                 "Тропики",
@@ -2248,6 +2248,12 @@ namespace TSTerrainGenerator.UI
 
                 btn.Label.rectTransform.offsetMin = new Vector2(11f, 1f);
                 buttonMap[id] = btn;
+            }
+
+            if (allBiomes.Count % 2 == 1 && currentRow != null)
+            {
+                var spacer = UiFactory.CreateRect("BiomeGridSpacer", currentRow);
+                UiFactory.SetLayout(spacer.gameObject, flexibleWidth: 1f, minHeight: 24f, preferredHeight: 24f, flexibleHeight: 0f);
             }
         }
 

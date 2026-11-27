@@ -927,6 +927,12 @@ namespace TSTerrainGenerator.UI
                 btn.Label.rectTransform.offsetMax = new Vector2(-3f, -1f);
                 _biomeSwatchButtons[id] = btn;
             }
+
+            if (allBiomes.Count % 2 == 1 && currentRow != null)
+            {
+                var spacer = UiFactory.CreateRect("PaintBiomeSpacer", currentRow);
+                UiFactory.SetLayout(spacer.gameObject, flexibleWidth: 1f, minHeight: 22f, preferredHeight: 22f, flexibleHeight: 0f);
+            }
         }
 
         private void BuildPropPickerSubPanel(RectTransform parent)
