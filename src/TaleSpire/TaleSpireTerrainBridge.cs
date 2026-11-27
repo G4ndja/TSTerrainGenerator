@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using BepInEx.Logging;
 using DataModel;
+using Runtime.Scripts;
 using TSTerrainGenerator.Core;
 using Unity.Collections;
 using Unity.Mathematics;
@@ -11,27 +13,39 @@ namespace TSTerrainGenerator.TaleSpire
 {
     /// <summary>
     /// Isolates interactions with TaleSpire's BoardSessionManager, DataModel.Board, BoardBuilder,
-    /// SlabBuilderBoardTool, and CameraController for 2x2 procedural terrain + prop placement (up to 512x512 units).
-    /// Implements staged sector cleanup and smooth multi-wave center-outward V2 Slab streaming so maps far exceeding
-    /// TaleSpire's 50,000 single-batch object ceiling (100k-200k+ objects) place smoothly without frame freezes or Burst aborts.
+    /// SectorDownloadManager, BoardNavigationManager (Compass), SlabBuilderBoardTool, and CameraController
+    /// for 2x2 procedural terrain + prop placement (up to 512x512 units).
+    /// - Hard-locks world orientation to TaleSpire's board Compass (North/South/East/West), never camera yaw.
+    /// - Reads real-time GPU ShaderStateManager slot headroom (out of 1,048,576 slots) to allow full 512x512 maps
+    ///   while preventing Burst "Out of shader state slots :(" crashes.
+    /// - Registers temporary SectorDownloadManager focus points and verifies zone load state before deleting/pasting
+    ///   so far sectors (>256u) are never silently dropped during cleanup or placement.
     /// </summary>
     public static class TaleSpireTerrainBridge
     {
-        public const int SoftLiveAssetWarningThreshold = 135000;
-        public const int HardLiveAssetSafetyLimit = 225000;
-        public const int WaveObjectBudget = 32000;       // Stabilize & flush ECS/GPU every ~32k objects (< 50k TaleSpire burst wall)
+        public const int MaxEngineShaderSlots = ShaderStateManager.MAX_ELEMENT_COUNT - 1; // 1,048,575 usable slots
+        public const int ShaderSlotSafetyMargin = 16384;
+        public const int ChunkRuntimeShaderGuard = 2048;
+
+        public const int SoftLiveAssetWarningThreshold = 420000;
+        public const int HardLiveAssetSafetyLimit = 850000;
+        public const int WaveObjectBudget = 32000; // Stabilize & flush ECS/GPU every ~32k objects (< 50k TaleSpire burst wall)
 
         private const int PostDeleteCooldownFrames = 6;
         private const int InterDeleteBatchCooldownFrames = 1;
         private const int DeleteSectorsPerTick = 3;
         private const int InterChunkCooldownSmallFrames = 2;
         private const int InterChunkCooldownLargeFrames = 3;
-        private const int InterWaveCooldownFrames = 18;
+        private const int InterWaveCooldownFrames = 16;
+        private const int MaxAreaLoadWaitFrames = 240;
 
         private struct PendingSlabChunk
         {
             public BuiltSlabV2Payload Payload;
-            public float3 TargetCornerWorldOrigin;
+            public float3 WorldMapPivot;
+            public float3 LocalChunkOffset;
+            public Bounds WorldChunkBounds;
+            public byte CompassAngleI;
             public int ChunkIndex;
             public int TotalChunks;
             public int WaveIndex;
@@ -46,23 +60,204 @@ namespace TSTerrainGenerator.TaleSpire
         private static Bounds? _lastGeneratedWorldBounds;
         private static int _lastChunkCount = 1;
         private static int _cooldownFrames;
+        private static int _areaLoadWaitFrames;
         private static int _estimatedLiveAssets;
         private static int _totalDeleteSectors;
         private static int _completedDeleteSectors;
         private static int _currentJobTotalAssets;
         private static int _currentJobPastedAssets;
         private static int _currentWavePastedAssets;
+
         private static Board _trackedBoardRef;
         private static string _trackedBoardId = string.Empty;
-        private static System.Reflection.FieldInfo _currentBoardInfoField;
-        private static System.Reflection.FieldInfo _boardInfoIdField;
+        private static FieldInfo _currentBoardInfoField;
+        private static FieldInfo _boardInfoIdField;
         private static bool _boardInfoReflectionResolved;
+
+        // Cached reflection for ShaderStateManager internal counters (_stateHead.Value & _holes count)
+        private static bool _shaderSlotReflectionResolved;
+        private static FieldInfo _ssmStateHeadField;
+        private static FieldInfo _ssmHolesField;
+        private static PropertyInfo _sharedIntValProp;
+        private static FieldInfo _sharedIntValField;
+        private static PropertyInfo _holesCountProp;
+
+        // Cached reflection for SlabBuilderBoardTool cursor slab compass rotation lock
+        private static bool _slabToolReflectionResolved;
+        private static FieldInfo _slabToolInstanceField;
+        private static FieldInfo _slabToolSlabField;
+
+        // Active SectorDownloadManager focus point keeping far sectors (>256u) loaded during 384x384 / 512x512 ops
+        private static readonly object FocusOwnerToken = new object();
+        private static bool _hasActiveFocusHandle;
+        private static SectorDownloadManager.FocusHandle _activeFocusHandle;
 
         public static Bounds? LastGeneratedWorldBounds => _lastGeneratedWorldBounds;
         public static bool HasPendingChunks => PendingDeleteSectors.Count > 0 || PendingChunks.Count > 0;
         public static int EstimatedLiveAssets => _estimatedLiveAssets;
         public static int TrackedRegionCount => _placedRegions.Count;
         public static Action<string> OnChunkProgressMessage;
+
+        /// <summary>
+        /// Queries TaleSpire's BoardNavigationManager for the current board's Compass North direction (in degrees)
+        /// and snaps it to the nearest 90-degree cardinal step (0, 6, 12, 18 in TaleSpire's 15-degree encoding).
+        /// Preview Top (+Z / North) is ALWAYS mapped to Compass North on the board, completely independent of camera yaw.
+        /// </summary>
+        public static byte GetCompassNorthAngleCode(out float snappedDegrees)
+        {
+            float rawNorthDeg = 0f;
+            try
+            {
+                rawNorthDeg = BoardNavigationManager.CurrentNorthDirection;
+                if (float.IsNaN(rawNorthDeg) || float.IsInfinity(rawNorthDeg))
+                    rawNorthDeg = 0f;
+            }
+            catch
+            {
+                rawNorthDeg = 0f;
+            }
+
+            int quarterTurns = ((Mathf.RoundToInt(rawNorthDeg / 90f) % 4) + 4) % 4;
+            snappedDegrees = quarterTurns * 90f;
+            return (byte)(quarterTurns * 6);
+        }
+
+        /// <summary>
+        /// Reads real-time used and free shader state slots from TaleSpire's DataModel.ShaderStateManager (1,048,575 max).
+        /// </summary>
+        public static bool TryQueryBoardShaderSlots(out int usedSlots, out int freeSlots, out int maxSlots)
+        {
+            usedSlots = _estimatedLiveAssets;
+            maxSlots = MaxEngineShaderSlots;
+            freeSlots = Math.Max(0, maxSlots - usedSlots);
+
+            try
+            {
+                Board board = BoardSessionManager.HasInstance && BoardSessionManager.InBoard
+                    ? BoardSessionManager.Board
+                    : null;
+                ShaderStateManager ssm = board?.BoardPresentation?.ShaderStateManager;
+                if (ssm == null)
+                    return false;
+
+                if (!_shaderSlotReflectionResolved)
+                {
+                    _shaderSlotReflectionResolved = true;
+                    Type ssmType = typeof(ShaderStateManager);
+                    _ssmStateHeadField = ssmType.GetField("_stateHead", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                    _ssmHolesField = ssmType.GetField("_holes", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+
+                    if (_ssmStateHeadField != null)
+                    {
+                        Type headType = _ssmStateHeadField.FieldType;
+                        _sharedIntValProp = headType.GetProperty("Value", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                        _sharedIntValField = headType.GetField("_value", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    }
+
+                    if (_ssmHolesField != null)
+                    {
+                        Type holesType = _ssmHolesField.FieldType;
+                        _holesCountProp = holesType.GetProperty("Count", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                                       ?? holesType.GetProperty("Length", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    }
+                }
+
+                if (_ssmStateHeadField == null)
+                    return false;
+
+                object headBox = _ssmStateHeadField.GetValue(ssm);
+                if (headBox == null)
+                    return false;
+
+                int headVal = 1;
+                if (_sharedIntValProp != null)
+                    headVal = Convert.ToInt32(_sharedIntValProp.GetValue(headBox));
+                else if (_sharedIntValField != null)
+                    headVal = Convert.ToInt32(_sharedIntValField.GetValue(headBox));
+                else
+                    return false;
+
+                int holeCount = 0;
+                if (_ssmHolesField != null && _holesCountProp != null)
+                {
+                    object holesBox = _ssmHolesField.GetValue(ssm);
+                    if (holesBox != null)
+                        holeCount = Math.Max(0, Convert.ToInt32(_holesCountProp.GetValue(holesBox)));
+                }
+
+                headVal = Math.Clamp(headVal, 1, ShaderStateManager.MAX_ELEMENT_COUNT);
+                int unallocatedTail = Math.Max(0, ShaderStateManager.MAX_ELEMENT_COUNT - headVal);
+                freeSlots = Math.Clamp(unallocatedTail + holeCount, 0, MaxEngineShaderSlots);
+                usedSlots = Math.Max(0, MaxEngineShaderSlots - freeSlots);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static void EnsureStreamingFocusPoint(Bounds totalBounds)
+        {
+            try
+            {
+                ReleaseStreamingFocusPoint();
+                Vector3 c = totalBounds.center;
+                Vector3 ext = totalBounds.extents;
+                float range = Mathf.Clamp(Mathf.Max(ext.x, ext.z) + 128f, 256f, 640f);
+                _activeFocusHandle = SectorDownloadManager.RegisterFocusPoint(FocusOwnerToken, new float3(c.x, c.y, c.z), range);
+                _hasActiveFocusHandle = true;
+            }
+            catch
+            {
+                _hasActiveFocusHandle = false;
+            }
+        }
+
+        private static void ReleaseStreamingFocusPoint()
+        {
+            if (!_hasActiveFocusHandle)
+                return;
+
+            try
+            {
+                SectorDownloadManager.UnregisterFocusPoint(_activeFocusHandle);
+            }
+            catch
+            {
+            }
+            finally
+            {
+                _hasActiveFocusHandle = false;
+                _activeFocusHandle = default;
+            }
+        }
+
+        private static bool IsAreaLoadedOrRequestLoad(Board board, Bounds worldBounds)
+        {
+            try
+            {
+                var tracker = board?.ModificationTracker;
+                if (tracker == null)
+                    return true;
+
+                var minZone = BoardMath.ClampBaseBoardZoneCoord(new Bounce.Mathematics.short3(
+                    (short)Mathf.FloorToInt(worldBounds.min.x / 16f),
+                    (short)Mathf.FloorToInt(worldBounds.min.y / 16f),
+                    (short)Mathf.FloorToInt(worldBounds.min.z / 16f)));
+
+                var maxZone = BoardMath.ClampBaseBoardZoneCoord(new Bounce.Mathematics.short3(
+                    (short)Mathf.CeilToInt(worldBounds.max.x / 16f),
+                    (short)Mathf.CeilToInt(worldBounds.max.y / 16f),
+                    (short)Mathf.CeilToInt(worldBounds.max.z / 16f)));
+
+                return tracker.CheckIfIsAreaLoadedEnqueuingIfNot(minZone, maxZone);
+            }
+            catch
+            {
+                return true;
+            }
+        }
 
         private static string TryReadCurrentBoardId()
         {
@@ -109,6 +304,7 @@ namespace TSTerrainGenerator.TaleSpire
                 if (!ReferenceEquals(currentBoard, _trackedBoardRef) ||
                     !string.Equals(currentId, _trackedBoardId, StringComparison.Ordinal))
                 {
+                    ReleaseStreamingFocusPoint();
                     _trackedBoardRef = currentBoard;
                     _trackedBoardId = currentId;
                     PendingDeleteSectors.Clear();
@@ -119,6 +315,7 @@ namespace TSTerrainGenerator.TaleSpire
                     _lastChunkCount = 1;
                     _estimatedLiveAssets = 0;
                     _cooldownFrames = 0;
+                    _areaLoadWaitFrames = 0;
                     _totalDeleteSectors = 0;
                     _completedDeleteSectors = 0;
                     _currentJobTotalAssets = 0;
@@ -131,12 +328,12 @@ namespace TSTerrainGenerator.TaleSpire
             }
         }
 
-        private static void CancelPendingQueuesAndReconcileBudget()
+        /// <summary>
+        /// Cancels ONLY unpasted PendingChunks while preserving any queued PendingDeleteSectors so in-flight
+        /// board cleanup is NEVER aborted mid-way when the user clicks Generate or Reset again.
+        /// </summary>
+        private static void CancelPendingPastedChunksOnly()
         {
-            PendingDeleteSectors.Clear();
-            _totalDeleteSectors = 0;
-            _completedDeleteSectors = 0;
-
             int unpastedAssets = 0;
             while (PendingChunks.Count > 0)
             {
@@ -150,6 +347,16 @@ namespace TSTerrainGenerator.TaleSpire
             _currentJobTotalAssets = 0;
             _currentJobPastedAssets = 0;
             _currentWavePastedAssets = 0;
+            _areaLoadWaitFrames = 0;
+        }
+
+        private static void ClearAllQueuesOnBoardLoss()
+        {
+            ReleaseStreamingFocusPoint();
+            PendingDeleteSectors.Clear();
+            _totalDeleteSectors = 0;
+            _completedDeleteSectors = 0;
+            CancelPendingPastedChunksOnly();
         }
 
         public static bool IsInBoardAndGm(out string statusMessage)
@@ -206,23 +413,52 @@ namespace TSTerrainGenerator.TaleSpire
             return Mathf.Round(value / step) * step;
         }
 
-        public static Vector3 ResolveMinCornerOrigin(TerrainGenSettings settings)
+        /// <summary>
+        /// Computes the world-space pivot (where local terrain (0, 0, 0) = South-West corner of preview maps to)
+        /// and exact world AABB Bounds for the compass-locked orientation q.
+        /// Completely independent of camera look direction!
+        /// </summary>
+        public static void ResolveCompassLockedPlacement(
+            TerrainGenSettings settings,
+            float worldWidthUnits,
+            float worldDepthUnits,
+            float maxWorldHeightUnits,
+            out byte compassAngleI,
+            out quaternion compassRot,
+            out float3 worldMapPivot,
+            out Bounds worldBounds)
         {
+            compassAngleI = GetCompassNorthAngleCode(out _);
+            compassRot = AssetMath.DecodeAngleToQuaternion(compassAngleI);
+
+            float3 localHalf = new float3(worldWidthUnits * 0.5f, 0f, worldDepthUnits * 0.5f);
+            float3 rotatedHalf = math.mul(compassRot, localHalf);
+
             if (settings.PlaceAtCameraCenter)
             {
                 Vector3 center = GetCameraFocusGridAligned();
-                float halfW = (settings.GridWidth2x2 * TerrainGenerationResult.TileFootprintUnits) * 0.5f;
-                float halfD = (settings.GridDepth2x2 * TerrainGenerationResult.TileFootprintUnits) * 0.5f;
-                return new Vector3(
-                    SnapToGridStep(center.x - halfW, 2f),
+                worldMapPivot = new float3(
+                    SnapToGridStep(center.x - rotatedHalf.x, 2f),
                     SnapToGridStep(center.y, 0.5f),
-                    SnapToGridStep(center.z - halfD, 2f));
+                    SnapToGridStep(center.z - rotatedHalf.z, 2f));
+            }
+            else
+            {
+                // Custom origin specifies the South-West (0,0) corner when North=0, or rotated corner around center
+                worldMapPivot = new float3(
+                    SnapToGridStep(settings.CustomOriginX, 2f),
+                    SnapToGridStep(settings.CustomOriginY, 0.5f),
+                    SnapToGridStep(settings.CustomOriginZ, 2f));
             }
 
-            return new Vector3(
-                SnapToGridStep(settings.CustomOriginX, 2f),
-                SnapToGridStep(settings.CustomOriginY, 0.5f),
-                SnapToGridStep(settings.CustomOriginZ, 2f));
+            float topY = Mathf.Max(8f, maxWorldHeightUnits + 8f);
+            float3 c0 = worldMapPivot;
+            float3 c1 = worldMapPivot + math.mul(compassRot, new float3(worldWidthUnits, topY, worldDepthUnits));
+            float3 minPt = math.min(c0, c1) - new float3(0.5f, 2.5f, 0.5f);
+            float3 maxPt = math.max(c0, c1) + new float3(0.5f, 12.0f, 0.5f);
+
+            worldBounds = new Bounds();
+            worldBounds.SetMinMax(new Vector3(minPt.x, minPt.y, minPt.z), new Vector3(maxPt.x, maxPt.y, maxPt.z));
         }
 
         public static bool TryPlaceTerrainOnBoard(
@@ -246,39 +482,70 @@ namespace TSTerrainGenerator.TaleSpire
             {
                 int incomingAssets = terrain.TotalPlaceableCount;
 
-                int projectedAssets = settings.ClearTargetAreaBeforePlace
-                    ? incomingAssets
-                    : (_estimatedLiveAssets + incomingAssets);
+                // Cancel only unpasted chunks from any interrupted build; NEVER cancel queued delete sectors!
+                CancelPendingPastedChunksOnly();
 
-                if (projectedAssets > HardLiveAssetSafetyLimit)
+                if (TryQueryBoardShaderSlots(out int usedSlots, out int freeSlots, out int maxSlots))
                 {
-                    statusMessage = settings.ClearTargetAreaBeforePlace
-                        ? $"Карта ({incomingAssets:N0} об.) превышает потолок рендера TaleSpire ({HardLiveAssetSafetyLimit:N0}). Уменьшите плотность деталей (напр. Эко ≤2)."
-                        : $"Лимит сцены TaleSpire ({HardLiveAssetSafetyLimit:N0} об.; на доске ~{_estimatedLiveAssets:N0} + {incomingAssets:N0}). Включите «Очищать старый ландшафт» или нажмите «🗑 Сброс».";
-                    logger?.LogWarning(statusMessage);
-                    return false;
+                    if (incomingAssets + ShaderSlotSafetyMargin > maxSlots)
+                    {
+                        statusMessage =
+                            $"Карта ({incomingAssets:N0} об.) превышает буфер рендера TaleSpire ({maxSlots:N0}). Снизьте высоту или выберите «Эко (≤2)».";
+                        logger?.LogWarning(statusMessage);
+                        return false;
+                    }
+
+                    // Note: When >50 chunks are pasted, TaleSpire's 50-op ClientHistory automatically evicts older deleted regions;
+                    // for smaller builds or heavily accumulated history, check immediate slot availability.
+                    int estChunkCount = Math.Max(1, incomingAssets / 1400);
+                    bool willEvictDeletedHistory = settings.ClearTargetAreaBeforePlace && estChunkCount > 52;
+                    if (!willEvictDeletedHistory && incomingAssets + ShaderSlotSafetyMargin > freeSlots)
+                    {
+                        statusMessage = (!settings.ClearTargetAreaBeforePlace && _placedRegions.Count > 0)
+                            ? $"Свободно {freeSlots:N0} слотов рендера, нужно {incomingAssets:N0}. Нажмите «🗑 Сброс» или включите авто-очистку в «Слои»."
+                            : $"Буфер истории TaleSpire заполнен (свободно {freeSlots:N0} из {maxSlots:N0}, нужно {incomingAssets:N0}). Перезайдите на доску или снизьте плотность деталей.";
+                        logger?.LogWarning(statusMessage);
+                        return false;
+                    }
+                }
+                else
+                {
+                    int projectedAssets = settings.ClearTargetAreaBeforePlace
+                        ? incomingAssets
+                        : (_estimatedLiveAssets + incomingAssets);
+
+                    if (projectedAssets > HardLiveAssetSafetyLimit)
+                    {
+                        statusMessage = incomingAssets > HardLiveAssetSafetyLimit
+                            ? $"Карта ({incomingAssets:N0} об.) превышает безопасный предел ({HardLiveAssetSafetyLimit:N0}). Снизьте плотность деталей («Эко ≤2»)."
+                            : $"На доске уже ~{_estimatedLiveAssets:N0} об. (+{incomingAssets:N0}). Нажмите «🗑 Сброс» перед генерацией.";
+                        logger?.LogWarning(statusMessage);
+                        return false;
+                    }
                 }
 
                 if (!BoardBuilder.InBuilderMode)
                     BoardBuilder.SetMode(true);
 
-                CancelPendingQueuesAndReconcileBudget();
+                ResolveCompassLockedPlacement(
+                    settings,
+                    terrain.WorldWidthUnits,
+                    terrain.WorldDepthUnits,
+                    terrain.MaxWorldHeightUnits,
+                    out byte compassAngleI,
+                    out quaternion compassRot,
+                    out float3 worldMapPivot,
+                    out Bounds worldBounds);
 
-                Vector3 minCorner = ResolveMinCornerOrigin(settings);
-                Vector3 maxCorner = new Vector3(
-                    minCorner.x + terrain.WorldWidthUnits,
-                    minCorner.y + Mathf.Max(8f, terrain.MaxWorldHeightUnits + 8f),
-                    minCorner.z + terrain.WorldDepthUnits);
-
-                var worldBounds = new Bounds();
-                worldBounds.SetMinMax(
-                    minCorner - new Vector3(0.25f, 2.0f, 0.25f),
-                    maxCorner + new Vector3(0.25f, 12.0f, 0.25f));
+                Bounds combinedFocusBounds = worldBounds;
 
                 if (settings.ClearTargetAreaBeforePlace)
                 {
                     for (int i = 0; i < _placedRegions.Count; i++)
+                    {
+                        combinedFocusBounds.Encapsulate(_placedRegions[i]);
                         EnqueueSectorSubBounds(_placedRegions[i]);
+                    }
 
                     _placedRegions.Clear();
                     _placedAssetCountHistory.Clear();
@@ -316,15 +583,20 @@ namespace TSTerrainGenerator.TaleSpire
                     int waveIdx = Math.Clamp((runningAssets / WaveObjectBudget) + 1, 1, totalWaves);
                     runningAssets += chunk.AssetCount;
 
-                    float3 targetOrigin = new float3(
-                        minCorner.x + chunk.OffsetX,
-                        minCorner.y + chunk.OffsetY,
-                        minCorner.z + chunk.OffsetZ);
+                    float3 localOffset = new float3(chunk.OffsetX, chunk.OffsetY, chunk.OffsetZ);
+                    float3 localCenter = new float3(chunk.CenterX, chunk.OffsetY + 4f, chunk.CenterZ);
+                    float3 worldChunkCenter = worldMapPivot + math.mul(compassRot, localCenter);
+                    var chunkBounds = new Bounds(
+                        new Vector3(worldChunkCenter.x, worldChunkCenter.y, worldChunkCenter.z),
+                        new Vector3(64f, 32f, 64f));
 
                     PendingChunks.Enqueue(new PendingSlabChunk
                     {
                         Payload = chunk,
-                        TargetCornerWorldOrigin = targetOrigin,
+                        WorldMapPivot = worldMapPivot,
+                        LocalChunkOffset = localOffset,
+                        WorldChunkBounds = chunkBounds,
+                        CompassAngleI = compassAngleI,
                         ChunkIndex = i + 1,
                         TotalChunks = chunks.Count,
                         WaveIndex = waveIdx,
@@ -332,11 +604,14 @@ namespace TSTerrainGenerator.TaleSpire
                     });
                 }
 
+                EnsureStreamingFocusPoint(combinedFocusBounds);
+
                 _totalDeleteSectors = PendingDeleteSectors.Count;
                 _completedDeleteSectors = 0;
                 _currentJobTotalAssets = incomingAssets;
                 _currentJobPastedAssets = 0;
                 _currentWavePastedAssets = 0;
+                _areaLoadWaitFrames = 0;
 
                 _placedRegions.Add(worldBounds);
                 _placedAssetCountHistory.Push(incomingAssets);
@@ -347,14 +622,14 @@ namespace TSTerrainGenerator.TaleSpire
                 _cooldownFrames = _totalDeleteSectors > 0 ? 1 : 2;
 
                 string propInfo = terrain.TotalPropCount > 0
-                    ? $" + {terrain.TotalPropCount:N0} пропов"
+                    ? $" + {terrain.TotalPropCount:N0} дет."
                     : string.Empty;
 
                 statusMessage = totalWaves > 1
-                    ? $"Поэтапная постройка {terrain.WorldWidthUnits:0}×{terrain.WorldDepthUnits:0} ед. ({totalWaves} волн, {chunks.Count} секц., {incomingAssets:N0} об.)..."
-                    : $"Размещение {terrain.WorldWidthUnits:0}×{terrain.WorldDepthUnits:0} ед. ({chunks.Count} секц., {terrain.TotalPlacedTileCount:N0} тайлов{propInfo})...";
+                    ? $"Поэтапная постройка {terrain.WorldWidthUnits:0}×{terrain.WorldDepthUnits:0} ({totalWaves} волн, {chunks.Count} секц., {incomingAssets:N0} об.)..."
+                    : $"Размещение {terrain.WorldWidthUnits:0}×{terrain.WorldDepthUnits:0} ({chunks.Count} секц., {terrain.TotalPlacedTileCount:N0} тайл.{propInfo})...";
 
-                logger?.LogInfo(statusMessage + $" [LiveAssets~={_estimatedLiveAssets}, DeleteSectors={_totalDeleteSectors}]");
+                logger?.LogInfo(statusMessage + $" [CompassAngleI={compassAngleI}, DeleteSectors={_totalDeleteSectors}]");
                 return true;
             }
             catch (Exception ex)
@@ -371,6 +646,8 @@ namespace TSTerrainGenerator.TaleSpire
             Vector3 max = worldBounds.max;
             const float maxStepXZ = 64f;
 
+            Bounds[] existing = PendingDeleteSectors.Count > 0 ? PendingDeleteSectors.ToArray() : Array.Empty<Bounds>();
+
             for (float x0 = min.x; x0 < max.x - 0.05f; x0 += maxStepXZ)
             {
                 float x1 = Mathf.Min(max.x, x0 + maxStepXZ);
@@ -379,8 +656,45 @@ namespace TSTerrainGenerator.TaleSpire
                     float z1 = Mathf.Min(max.z, z0 + maxStepXZ);
                     var subBounds = new Bounds();
                     subBounds.SetMinMax(new Vector3(x0, min.y, z0), new Vector3(x1, max.y, z1));
-                    PendingDeleteSectors.Enqueue(subBounds);
+
+                    bool duplicate = false;
+                    for (int i = 0; i < existing.Length; i++)
+                    {
+                        if ((existing[i].center - subBounds.center).sqrMagnitude < 4f &&
+                            (existing[i].size - subBounds.size).sqrMagnitude < 4f)
+                        {
+                            duplicate = true;
+                            break;
+                        }
+                    }
+
+                    if (!duplicate)
+                        PendingDeleteSectors.Enqueue(subBounds);
                 }
+            }
+        }
+
+        private static void TryLockHandSlabToCompass()
+        {
+            try
+            {
+                if (!_slabToolReflectionResolved)
+                {
+                    _slabToolReflectionResolved = true;
+                    Type toolType = typeof(SlabBuilderBoardTool);
+                    _slabToolInstanceField = toolType.GetField("_instance", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+                    _slabToolSlabField = toolType.GetField("_slab", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                }
+
+                object inst = _slabToolInstanceField?.GetValue(null);
+                if (inst != null && _slabToolSlabField?.GetValue(inst) is Slab slab)
+                {
+                    GetCompassNorthAngleCode(out float snappedNorthDeg);
+                    slab.SetRotation(Quaternion.Euler(0f, snappedNorthDeg, 0f));
+                }
+            }
+            catch
+            {
             }
         }
 
@@ -404,14 +718,14 @@ namespace TSTerrainGenerator.TaleSpire
             {
                 if (terrain.TotalPlaceableCount > 45000)
                 {
-                    statusMessage = "Ландшафт (>45k об.) слишком велик для курсора. Нажмите «⚡ Сгенерировать на стол» (плавная поэтапная постройка).";
+                    statusMessage = "Ландшафт (>45k об.) велик для курсора. Нажмите «⚡ Сгенерировать на стол».";
                     return false;
                 }
 
                 var payload = SlabV2Builder.BuildSingleSlab(terrain.PlacedTiles, terrain.Props);
                 if (payload.CompressedGZipBytes.Length > SlabV2Builder.MaxCompressedSlabBytes)
                 {
-                    statusMessage = $"Слэб ({payload.CompressedGZipBytes.Length / 1024f:0.1} КБ) > лимита 30 КБ для курсора. Нажмите «⚡ Сгенерировать на стол».";
+                    statusMessage = $"Слэб ({payload.CompressedGZipBytes.Length / 1024f:0.1} КБ > 30 КБ) велик для курсора. Нажмите «⚡ Сгенерировать на стол».";
                     return false;
                 }
 
@@ -429,8 +743,10 @@ namespace TSTerrainGenerator.TaleSpire
                         nativeBytes.Dispose();
                 }
 
-                string propInfo = terrain.TotalPropCount > 0 ? $" + {terrain.TotalPropCount} пропов" : string.Empty;
-                statusMessage = $"Slab на курсоре ({terrain.TotalPlacedTileCount} тайлов 2×2{propInfo}, {payload.CompressedGZipBytes.Length / 1024f:0.1} КБ). Кликните ЛКМ на столе.";
+                TryLockHandSlabToCompass();
+
+                string propInfo = terrain.TotalPropCount > 0 ? $" + {terrain.TotalPropCount} дет." : string.Empty;
+                statusMessage = $"Slab на курсоре по компасу ({terrain.TotalPlacedTileCount} тайл.{propInfo}). Кликните ЛКМ на столе.";
                 logger?.LogInfo(statusMessage);
                 return true;
             }
@@ -457,7 +773,7 @@ namespace TSTerrainGenerator.TaleSpire
             {
                 if (terrain.TotalPlaceableCount > 45000)
                 {
-                    statusMessage = "Карта (>45k об.) слишком велика для одного текстового Slab. Используйте «⚡ Сгенерировать на стол».";
+                    statusMessage = "Карта (>45k об.) велика для одиночного текстового Slab. Нажмите «⚡ Сгенерировать на стол».";
                     return false;
                 }
 
@@ -471,8 +787,8 @@ namespace TSTerrainGenerator.TaleSpire
                 }
                 else
                 {
-                    string propInfo = terrain.TotalPropCount > 0 ? $" + {terrain.TotalPropCount} пропов" : string.Empty;
-                    statusMessage = $"Код Slab скопирован ({terrain.TotalPlacedTileCount} тайлов 2×2{propInfo}, {payload.CompressedGZipBytes.Length / 1024f:0.1} КБ). Вставьте через Ctrl+V.";
+                    string propInfo = terrain.TotalPropCount > 0 ? $" + {terrain.TotalPropCount} дет." : string.Empty;
+                    statusMessage = $"Код Slab скопирован ({terrain.TotalPlacedTileCount} тайл.{propInfo}, {payload.CompressedGZipBytes.Length / 1024f:0.1} КБ). Вставьте через Ctrl+V.";
                 }
 
                 logger?.LogInfo(statusMessage);
@@ -495,7 +811,7 @@ namespace TSTerrainGenerator.TaleSpire
 
             try
             {
-                CancelPendingQueuesAndReconcileBudget();
+                CancelPendingPastedChunksOnly();
 
                 int steps = Math.Clamp(_lastChunkCount, 1, 256);
                 for (int i = 0; i < steps; i++)
@@ -534,37 +850,64 @@ namespace TSTerrainGenerator.TaleSpire
             if (!IsInBoardAndGm(out statusMessage))
                 return false;
 
-            if (_placedRegions.Count == 0 && !_lastGeneratedWorldBounds.HasValue && !HasPendingChunks)
+            // Cancel any in-flight chunk placement first, but KEEP any already-queued PendingDeleteSectors!
+            CancelPendingPastedChunksOnly();
+
+            if (_placedRegions.Count == 0 && !_lastGeneratedWorldBounds.HasValue && PendingDeleteSectors.Count == 0)
             {
                 statusMessage = "Нет сохранённой области генерации.";
                 return false;
             }
 
-            CancelPendingQueuesAndReconcileBudget();
+            if (!BoardBuilder.InBuilderMode)
+                BoardBuilder.SetMode(true);
+
+            Bounds? focusBounds = null;
 
             if (_placedRegions.Count > 0)
             {
                 for (int i = 0; i < _placedRegions.Count; i++)
-                    EnqueueSectorSubBounds(_placedRegions[i]);
+                {
+                    Bounds b = _placedRegions[i];
+                    focusBounds = focusBounds.HasValue ? EncapsulateCopy(focusBounds.Value, b) : b;
+                    EnqueueSectorSubBounds(b);
+                }
             }
             else if (_lastGeneratedWorldBounds.HasValue)
             {
+                focusBounds = _lastGeneratedWorldBounds.Value;
                 EnqueueSectorSubBounds(_lastGeneratedWorldBounds.Value);
             }
+
+            if (!focusBounds.HasValue && PendingDeleteSectors.Count > 0)
+            {
+                foreach (var b in PendingDeleteSectors)
+                    focusBounds = focusBounds.HasValue ? EncapsulateCopy(focusBounds.Value, b) : b;
+            }
+
+            if (focusBounds.HasValue)
+                EnsureStreamingFocusPoint(focusBounds.Value);
 
             _placedRegions.Clear();
             _placedAssetCountHistory.Clear();
             _lastGeneratedWorldBounds = null;
             _estimatedLiveAssets = 0;
-            _totalDeleteSectors = PendingDeleteSectors.Count;
-            _completedDeleteSectors = 0;
-            _cooldownFrames = 1;
 
-            statusMessage = _totalDeleteSectors > 4
-                ? $"Поэтапная очистка области ландшафта ({_totalDeleteSectors} секторов)..."
+            _totalDeleteSectors = _completedDeleteSectors + PendingDeleteSectors.Count;
+            _cooldownFrames = 1;
+            _areaLoadWaitFrames = 0;
+
+            statusMessage = PendingDeleteSectors.Count > 4
+                ? $"Поэтапная очистка области ландшафта (осталось {PendingDeleteSectors.Count} секторов)..."
                 : "Очистка области сгенерированного ландшафта...";
             logger?.LogInfo(statusMessage);
             return true;
+        }
+
+        private static Bounds EncapsulateCopy(Bounds a, Bounds b)
+        {
+            a.Encapsulate(b);
+            return a;
         }
 
         public static bool TryDeleteAssetsInBounds(Bounds worldBounds, ManualLogSource logger)
@@ -588,19 +931,23 @@ namespace TSTerrainGenerator.TaleSpire
 
         /// <summary>
         /// Called every Unity Update() to stream staged sector deletions and multi-wave V2 Slab chunks smoothly
-        /// without exceeding TaleSpire's 50,000-object single-batch limit or stalling frame rendering.
+        /// while ensuring far sectors (>256u) are loaded in memory before issuing Board ops.
         /// </summary>
         public static void Tick(ManualLogSource logger)
         {
             SyncTrackedBoardSession();
 
             if (PendingDeleteSectors.Count == 0 && PendingChunks.Count == 0)
+            {
+                if (_hasActiveFocusHandle)
+                    ReleaseStreamingFocusPoint();
                 return;
+            }
 
             var board = BoardSessionManager.Board;
             if (board == null)
             {
-                CancelPendingQueuesAndReconcileBudget();
+                ClearAllQueuesOnBoardLoss();
                 return;
             }
 
@@ -614,14 +961,24 @@ namespace TSTerrainGenerator.TaleSpire
                 return;
             }
 
-            // Phase 1: Staged Sector Cleanup (never deletes 64 sectors in 1 single frame on 512x512 maps!)
+            // Phase 1: Staged Sector Cleanup (verifying each sector is loaded so DumbLocalMessageQueue never drops it!)
             if (PendingDeleteSectors.Count > 0)
             {
                 int batch = 0;
                 while (PendingDeleteSectors.Count > 0 && batch < DeleteSectorsPerTick)
                 {
-                    Bounds sub = PendingDeleteSectors.Dequeue();
-                    TryDeleteAssetsInBounds(sub, logger);
+                    Bounds nextSub = PendingDeleteSectors.Peek();
+                    if (!IsAreaLoadedOrRequestLoad(board, nextSub) && _areaLoadWaitFrames < MaxAreaLoadWaitFrames)
+                    {
+                        _areaLoadWaitFrames++;
+                        if (_areaLoadWaitFrames % 15 == 1)
+                            OnChunkProgressMessage?.Invoke($"Подгрузка дальних секторов для очистки ({_completedDeleteSectors}/{_totalDeleteSectors})...");
+                        return;
+                    }
+
+                    _areaLoadWaitFrames = 0;
+                    PendingDeleteSectors.Dequeue();
+                    TryDeleteAssetsInBounds(nextSub, logger);
                     _completedDeleteSectors++;
                     batch++;
                 }
@@ -629,32 +986,44 @@ namespace TSTerrainGenerator.TaleSpire
                 if (PendingDeleteSectors.Count > 0)
                 {
                     _cooldownFrames = InterDeleteBatchCooldownFrames;
-                    if (_totalDeleteSectors >= 6)
+                    if (_totalDeleteSectors >= 4)
                         OnChunkProgressMessage?.Invoke($"Очистка старого ландшафта: сектор {_completedDeleteSectors}/{_totalDeleteSectors}...");
                 }
                 else
                 {
                     _cooldownFrames = PostDeleteCooldownFrames;
                     if (PendingChunks.Count == 0)
-                        OnChunkProgressMessage?.Invoke("Область ландшафта полностью очищена (слоты памяти освобождены).");
+                    {
+                        ReleaseStreamingFocusPoint();
+                        OnChunkProgressMessage?.Invoke("Область ландшафта полностью очищена.");
+                    }
                 }
                 return;
             }
 
-            // Phase 2: Smooth Multi-Wave V2 Slab Streaming
+            // Phase 2: Smooth Multi-Wave Compass-Locked V2 Slab Streaming
+            PendingSlabChunk peekChunk = PendingChunks.Peek();
+            if (!IsAreaLoadedOrRequestLoad(board, peekChunk.WorldChunkBounds) && _areaLoadWaitFrames < MaxAreaLoadWaitFrames)
+            {
+                _areaLoadWaitFrames++;
+                if (_areaLoadWaitFrames % 15 == 1)
+                    OnChunkProgressMessage?.Invoke($"Подгрузка сектора карты перед постройкой ({peekChunk.ChunkIndex}/{peekChunk.TotalChunks})...");
+                return;
+            }
+            _areaLoadWaitFrames = 0;
+
             if (ProcessNextPendingChunk(logger, out string err))
             {
                 if (PendingChunks.Count == 0)
                 {
-                    string suffix = _estimatedLiveAssets >= SoftLiveAssetWarningThreshold
-                        ? $" (на доске ~{_estimatedLiveAssets:N0} об.)"
-                        : $" ({_currentJobTotalAssets:N0} об.)";
-                    OnChunkProgressMessage?.Invoke($"Генерация завершена: все секции плавно размещены на доске{suffix}.");
+                    ReleaseStreamingFocusPoint();
+                    OnChunkProgressMessage?.Invoke($"Генерация завершена: размещено {_currentJobTotalAssets:N0} об. (строго по компасу).");
                 }
             }
             else
             {
-                CancelPendingQueuesAndReconcileBudget();
+                CancelPendingPastedChunksOnly();
+                ReleaseStreamingFocusPoint();
                 OnChunkProgressMessage?.Invoke(err);
             }
         }
@@ -668,31 +1037,43 @@ namespace TSTerrainGenerator.TaleSpire
             var board = BoardSessionManager.Board;
             if (board == null)
             {
-                CancelPendingQueuesAndReconcileBudget();
+                CancelPendingPastedChunksOnly();
                 error = "Доска не активна.";
                 return false;
             }
 
-            PendingSlabChunk chunk = PendingChunks.Dequeue();
+            PendingSlabChunk chunk = PendingChunks.Peek();
+            int chunkAssets = chunk.Payload != null ? chunk.Payload.AssetCount : 0;
+
+            // Real-time Burst crash guard: stop gracefully BEFORE ShaderStateManager hits 1,048,576!
+            if (TryQueryBoardShaderSlots(out _, out int freeSlots, out int maxSlots) &&
+                freeSlots < chunkAssets + ChunkRuntimeShaderGuard)
+            {
+                error = $"Остановлено на секции {chunk.ChunkIndex}/{chunk.TotalChunks}: буфер слотов TaleSpire заполнен ({maxSlots:N0}). Перезайдите на доску для очистки кэша.";
+                logger?.LogWarning(error);
+                return false;
+            }
+
+            PendingChunks.Dequeue();
+
             var nativeBytes = new NativeArray<byte>(chunk.Payload.CompressedGZipBytes, Allocator.Temp);
             try
             {
                 PushToTsClipboardResult pushRes = board.PushDataToTsClipboard(nativeBytes, out Copied copied);
                 if (pushRes != PushToTsClipboardResult.Success || copied == null)
                 {
-                    if (chunk.Payload != null)
-                        _estimatedLiveAssets = Math.Max(0, _estimatedLiveAssets - chunk.Payload.AssetCount);
+                    _estimatedLiveAssets = Math.Max(0, _estimatedLiveAssets - chunkAssets);
                     error = $"TaleSpire отклонил буфер Slab (секция {chunk.ChunkIndex}/{chunk.TotalChunks}): {pushRes}";
                     logger?.LogError(error);
                     return false;
                 }
 
-                float3 roughOrigin = copied.RoughBoundsInfo.Origin;
-                float3 pastePos = chunk.TargetCornerWorldOrigin + roughOrigin;
+                quaternion compassRot = AssetMath.DecodeAngleToQuaternion(chunk.CompassAngleI);
+                float3 localOrigin = chunk.LocalChunkOffset + copied.RoughBoundsInfo.Origin;
+                float3 pastePos = chunk.WorldMapPivot + math.mul(compassRot, localOrigin);
 
-                board.PasteCopied(pastePos, 0, 0UL);
+                board.PasteCopied(pastePos, chunk.CompassAngleI, 0UL);
 
-                int chunkAssets = chunk.Payload.AssetCount;
                 _currentJobPastedAssets += chunkAssets;
                 _currentWavePastedAssets += chunkAssets;
 

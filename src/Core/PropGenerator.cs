@@ -108,28 +108,14 @@ namespace TSTerrainGenerator.Core
                     // 2b. Road & Slope obstacle clearing:
                     //    - Strictly 0 props on road carriageway (IsRoad)
                     //    - Automatically clear ALL natural obstacles (trees, bushes, rocks, flora, debris) from lateral
-                    //      cut/embankment slopes (IsRoadShoulder), placing only sparse human retaining supports / bridge bollards!
+                    //      cut/embankment slopes (IsRoadShoulder) unless explicitly painted by PropPaint brush.
                     if (settings.PropsAvoidRoads)
                     {
                         if (cell.IsRoad)
                             continue;
 
                         if (cell.IsRoadShoulder && propMask < TerrainPaintOverlay.PropMaskAllBiome)
-                        {
-                            if (!cell.IsWater)
-                            {
-                                TryPlaceRoadEarthworkProp(
-                                    result,
-                                    ref cell,
-                                    gx,
-                                    gz,
-                                    w,
-                                    d,
-                                    settings.Seed,
-                                    uniquePropGuids);
-                            }
                             continue;
-                        }
                     }
 
                     // 3. Neighbor inspection: max orthogonal slope, adjacent water kind, and near-land detection

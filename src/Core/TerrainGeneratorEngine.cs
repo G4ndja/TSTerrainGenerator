@@ -619,36 +619,7 @@ namespace TSTerrainGenerator.Core
                                 dither01);
                         }
 
-                        SurfaceTile2x2Def candidateEarthwork = null;
-                        if (isRoadShoulder && shoreDist > 1.15f)
-                        {
-                            int maxOrthoRoadSlope = 0;
-                            if (gx > 0) maxOrthoRoadSlope = Math.Max(maxOrthoRoadSlope, Math.Abs(step - (int)Math.Round(roadNet.FinalStepFloat[gx - 1, gz])));
-                            if (gx + 1 < w) maxOrthoRoadSlope = Math.Max(maxOrthoRoadSlope, Math.Abs(step - (int)Math.Round(roadNet.FinalStepFloat[gx + 1, gz])));
-                            if (gz > 0) maxOrthoRoadSlope = Math.Max(maxOrthoRoadSlope, Math.Abs(step - (int)Math.Round(roadNet.FinalStepFloat[gx, gz - 1])));
-                            if (gz + 1 < d) maxOrthoRoadSlope = Math.Max(maxOrthoRoadSlope, Math.Abs(step - (int)Math.Round(roadNet.FinalStepFloat[gx, gz + 1])));
-
-                            float earthDither = PerlinNoise2D.Clamp01(
-                                micro01 * 0.35f +
-                                PerlinNoise2D.Hash01(settings.Seed, gx, gz, 229) * 0.65f);
-
-                            candidateEarthwork = BiomeCatalog.TrySelectRoadEarthworkTile(
-                                resolvedBiome,
-                                roadDist,
-                                roadCutDepth,
-                                roadFillHeight,
-                                nearbyRoadCut,
-                                nearbyRoadFill,
-                                maxOrthoRoadSlope,
-                                micro01,
-                                earthDither);
-                        }
-
-                        if (candidateEarthwork != null)
-                        {
-                            topTile = candidateEarthwork;
-                        }
-                        else if (candidateShore != null)
+                        if (candidateShore != null)
                         {
                             topTile = candidateShore;
                             isShorelineTile = true;
@@ -1048,81 +1019,23 @@ namespace TSTerrainGenerator.Core
                     }
                     else
                     {
-                        bool useEngineeredFoundation =
-                            bottomStep < topStep &&
-                            (cell.IsRoad ||
-                             (cell.IsRoadShoulder &&
-                              (cell.RoadCutDepth >= 1.05f ||
-                               cell.RoadFillHeight >= 1.15f ||
-                               cell.NearbyRoadCut >= 1.75f ||
-                               cell.NearbyRoadFill >= 1.75f)));
-
-                        if (useEngineeredFoundation)
+                        for (int s = bottomStep; s <= topStep; s++)
                         {
-                            string supportGuid = RoadCatalog.SelectRetainingFoundationGuid(
-                                cell.RoadMaterial,
-                                cell.ResolvedBiome,
-                                cell.IsRoad,
-                                Math.Max(cell.RoadFillHeight, cell.NearbyRoadFill * 0.75f),
-                                Math.Max(cell.RoadCutDepth, cell.NearbyRoadCut * 0.75f));
-
-                            byte supportRot = settings.RandomizeTileRotation
-                                ? PerlinNoise2D.HashRotation90Code(settings.Seed, gx, gz, 89)
-                                : (byte)0;
-
-                            for (int s = bottomStep; s < topStep; s++)
-                            {
-                                result.PlacedTiles.Add(new PlacedTile2x2
-                                {
-                                    TileGuid = supportGuid,
-                                    Biome = cell.ResolvedBiome,
-                                    GridX = gx,
-                                    GridZ = gz,
-                                    ElevationStep = s,
-                                    RelX = relX,
-                                    RelY = s * TerrainGenerationResult.TileStepHeightUnits,
-                                    RelZ = relZ,
-                                    RotationCode = supportRot
-                                });
-                                stackCount++;
-                            }
-                            uniqueGuids.Add(supportGuid);
-
                             result.PlacedTiles.Add(new PlacedTile2x2
                             {
                                 TileGuid = cell.TopTile.Guid,
                                 Biome = cell.ResolvedBiome,
                                 GridX = gx,
                                 GridZ = gz,
-                                ElevationStep = topStep,
+                                ElevationStep = s,
                                 RelX = relX,
-                                RelY = topStep * TerrainGenerationResult.TileStepHeightUnits,
+                                RelY = s * TerrainGenerationResult.TileStepHeightUnits,
                                 RelZ = relZ,
                                 RotationCode = cell.RotationCode
                             });
                             stackCount++;
-                            uniqueGuids.Add(cell.TopTile.Guid);
                         }
-                        else
-                        {
-                            for (int s = bottomStep; s <= topStep; s++)
-                            {
-                                result.PlacedTiles.Add(new PlacedTile2x2
-                                {
-                                    TileGuid = cell.TopTile.Guid,
-                                    Biome = cell.ResolvedBiome,
-                                    GridX = gx,
-                                    GridZ = gz,
-                                    ElevationStep = s,
-                                    RelX = relX,
-                                    RelY = s * TerrainGenerationResult.TileStepHeightUnits,
-                                    RelZ = relZ,
-                                    RotationCode = cell.RotationCode
-                                });
-                                stackCount++;
-                            }
-                            uniqueGuids.Add(cell.TopTile.Guid);
-                        }
+                        uniqueGuids.Add(cell.TopTile.Guid);
                     }
 
                     cell.ColumnStackCount = stackCount;

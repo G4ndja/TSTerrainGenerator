@@ -380,17 +380,17 @@ namespace TSTerrainGenerator.UI
             var dashCard = UiFactory.CreateRect("TopDashboardCard", parent);
             UiFactory.AddBackground(dashCard.gameObject, UiTheme.SidebarBg, false);
             UiFactory.AddBorder(dashCard.gameObject, UiTheme.BorderSubtle, 1f);
-            UiFactory.FixHeight(dashCard.gameObject, 181f);
+            UiFactory.FixHeight(dashCard.gameObject, 198f);
             UiFactory.AddVerticalLayout(dashCard.gameObject, 5f, new RectOffset(7, 7, 6, 6), TextAnchor.UpperLeft, true, false);
 
             // Top row: mini-map preview column (left) + stats & generation actions column (right)
             var mainRow = UiFactory.CreateRect("DashMainRow", dashCard);
-            UiFactory.FixHeight(mainRow.gameObject, 140f);
+            UiFactory.FixHeight(mainRow.gameObject, 157f);
             UiFactory.AddHorizontalLayout(mainRow.gameObject, 7f, null, TextAnchor.UpperLeft, false, false);
 
             // Left: Clickable 122x116 Preview + compact 20px mode buttons underneath
             var leftCol = UiFactory.CreateRect("PreviewCol", mainRow);
-            UiFactory.FixSize(leftCol.gameObject, 122f, 140f);
+            UiFactory.FixSize(leftCol.gameObject, 122f, 157f);
             UiFactory.AddVerticalLayout(leftCol.gameObject, 4f, null, TextAnchor.UpperCenter, true, false);
 
             var previewFrame = UiFactory.CreateRect("PreviewFrame", leftCol);
@@ -422,6 +422,17 @@ namespace TSTerrainGenerator.UI
             UiFactory.AddBorder(zoomHintRt.gameObject, UiTheme.BorderGold, 1f);
             var zoomHintLbl = UiFactory.CreateLabel(zoomHintRt, "🔍", 9.5f, UiTheme.Gold, false, TextAlignmentOptions.Center, false, "ZoomHintIcon");
             UiFactory.Stretch(zoomHintLbl.rectTransform);
+
+            // Cardinal North badge ("С") on preview top edge matching TaleSpire's board Compass
+            var northHintRt = UiFactory.CreateRect("PreviewCompassNorthBadge", previewFrame);
+            northHintRt.anchorMin = new Vector2(0.5f, 1f);
+            northHintRt.anchorMax = new Vector2(0.5f, 1f);
+            northHintRt.pivot = new Vector2(0.5f, 1f);
+            northHintRt.anchoredPosition = new Vector2(0f, -2f);
+            northHintRt.sizeDelta = new Vector2(16f, 13f);
+            UiFactory.AddBackground(northHintRt.gameObject, new Color(0.05f, 0.07f, 0.11f, 0.78f), false);
+            var northLbl = UiFactory.CreateLabel(northHintRt, "С", 8.5f, UiTheme.Gold, true, TextAlignmentOptions.Center, false, "PreviewNorthLbl");
+            UiFactory.Stretch(northLbl.rectTransform);
 
             var modeRow = UiFactory.CreateRect("PreviewModeRow", leftCol);
             UiFactory.AddHorizontalLayout(modeRow.gameObject, 2f, null, TextAnchor.MiddleCenter, true, false);
@@ -459,7 +470,7 @@ namespace TSTerrainGenerator.UI
 
             // Right: Stats summary + Generate buttons + Status line
             var rightCol = UiFactory.CreateRect("ActionsCol", mainRow);
-            UiFactory.SetLayout(rightCol.gameObject, flexibleWidth: 1f, minHeight: 140f, preferredHeight: 140f, flexibleHeight: 0f);
+            UiFactory.SetLayout(rightCol.gameObject, flexibleWidth: 1f, minHeight: 157f, preferredHeight: 157f, flexibleHeight: 0f);
             UiFactory.AddVerticalLayout(rightCol.gameObject, 4f, null, TextAnchor.UpperLeft, true, false);
 
             _statsSummaryLabel = UiFactory.CreateLabel(
@@ -542,13 +553,17 @@ namespace TSTerrainGenerator.UI
             _statusBannerLabel = UiFactory.CreateLabel(
                 rightCol,
                 "Готово к генерации.",
-                10.5f,
+                10.0f,
                 UiTheme.TextSecondary,
                 false,
                 TextAlignmentOptions.TopLeft,
                 true,
                 "StatusLabel");
-            UiFactory.FixHeight(_statusBannerLabel.gameObject, 28f);
+            _statusBannerLabel.enableAutoSizing = true;
+            _statusBannerLabel.fontSizeMin = 8.0f;
+            _statusBannerLabel.fontSizeMax = 10.2f;
+            _statusBannerLabel.overflowMode = TextOverflowModes.Overflow;
+            UiFactory.FixHeight(_statusBannerLabel.gameObject, 45f);
 
             // Bottom row: Expanded Map Editor trigger + Quick Water shortcut + Active Brush Edits badge
             var editorRow = UiFactory.CreateRect("MapEditorActionRow", dashCard);
@@ -2772,6 +2787,32 @@ namespace TSTerrainGenerator.UI
             if (_liveAssetBudgetLabel == null)
                 return;
 
+            if (TaleSpireTerrainBridge.TryQueryBoardShaderSlots(out int usedSlots, out int freeSlots, out int maxSlots))
+            {
+                if (freeSlots < 120000)
+                {
+                    _liveAssetBudgetLabel.font = UiTheme.BoldFont;
+                    _liveAssetBudgetLabel.color = new Color(1.0f, 0.44f, 0.36f, 1f);
+                    _liveAssetBudgetLabel.text =
+                        $"⚠ Слоты рендера TaleSpire: своб. {freeSlots:N0} / {maxSlots:N0} — нажмите «🗑 Сброс» или перезайдите на доску!";
+                }
+                else if (usedSlots >= TaleSpireTerrainBridge.SoftLiveAssetWarningThreshold)
+                {
+                    _liveAssetBudgetLabel.font = UiTheme.BoldFont;
+                    _liveAssetBudgetLabel.color = UiTheme.Amber;
+                    _liveAssetBudgetLabel.text =
+                        $"Слоты рендера TaleSpire: занято {usedSlots:N0}, свободно {freeSlots:N0} / {maxSlots:N0}";
+                }
+                else
+                {
+                    _liveAssetBudgetLabel.font = UiTheme.RegularFont;
+                    _liveAssetBudgetLabel.color = UiTheme.TextMuted;
+                    _liveAssetBudgetLabel.text =
+                        $"Слоты рендера TaleSpire: свободно {freeSlots:N0} из {maxSlots:N0}";
+                }
+                return;
+            }
+
             int live = TaleSpireTerrainBridge.EstimatedLiveAssets;
             int soft = TaleSpireTerrainBridge.SoftLiveAssetWarningThreshold;
             int hard = TaleSpireTerrainBridge.HardLiveAssetSafetyLimit;
@@ -2781,21 +2822,21 @@ namespace TSTerrainGenerator.UI
                 _liveAssetBudgetLabel.font = UiTheme.BoldFont;
                 _liveAssetBudgetLabel.color = new Color(1.0f, 0.44f, 0.36f, 1f);
                 _liveAssetBudgetLabel.text =
-                    $"⚠ ЛИМИТ GPU (~{live:N0} / {hard:N0} об.) — очистите старый ландшафт (🗑 Сброс)!";
+                    $"⚠ ЛИМИТ (~{live:N0} / {hard:N0} об.) — очистите старый ландшафт (🗑 Сброс)!";
             }
             else if (live >= soft)
             {
                 _liveAssetBudgetLabel.font = UiTheme.BoldFont;
                 _liveAssetBudgetLabel.color = UiTheme.Amber;
                 _liveAssetBudgetLabel.text =
-                    $"⚠ На доске ~{live:N0} об. — рекомендуется очистить старый ландшафт перед генерацией.";
+                    $"⚠ На доске ~{live:N0} об. — рекомендуется очистить старый ландшафт.";
             }
             else
             {
                 _liveAssetBudgetLabel.font = UiTheme.RegularFont;
                 _liveAssetBudgetLabel.color = UiTheme.TextMuted;
                 _liveAssetBudgetLabel.text =
-                    $"На доске (сессия): ~{live:N0} об. (безопасный лимит ≤{hard:N0})";
+                    $"На доске (сессия): ~{live:N0} об. (лимит буфера TaleSpire: 1 048 575)";
             }
         }
 

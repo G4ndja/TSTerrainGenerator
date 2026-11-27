@@ -1179,7 +1179,25 @@ namespace TSTerrainGenerator.UI
                 TextAlignmentOptions.TopLeft,
                 true,
                 "EditorStatusLabel");
-            UiFactory.FixHeight(_buildStatusLabel.gameObject, 24f);
+            _buildStatusLabel.enableAutoSizing = true;
+            _buildStatusLabel.fontSizeMin = 7.8f;
+            _buildStatusLabel.fontSizeMax = 9.5f;
+            _buildStatusLabel.overflowMode = TextOverflowModes.Overflow;
+            UiFactory.FixHeight(_buildStatusLabel.gameObject, 36f);
+        }
+
+        private static void CreateCardinalCompassBadge(RectTransform frame, string text, Vector2 anchor, Vector2 offset)
+        {
+            var rt = UiFactory.CreateRect($"CompassBadge_{text}", frame);
+            rt.anchorMin = anchor;
+            rt.anchorMax = anchor;
+            rt.pivot = anchor;
+            rt.anchoredPosition = offset;
+            rt.sizeDelta = new Vector2(18f, 15f);
+            UiFactory.AddBackground(rt.gameObject, new Color(0.05f, 0.07f, 0.11f, 0.80f), false);
+            UiFactory.AddBorder(rt.gameObject, UiTheme.BorderSubtle, 1f);
+            var lbl = UiFactory.CreateLabel(rt, text, 9f, text == "С" ? UiTheme.Gold : UiTheme.TextSecondary, true, TextAlignmentOptions.Center, false);
+            UiFactory.Stretch(lbl.rectTransform);
         }
 
         private void BuildRightMapWorkspace(RectTransform parent)
@@ -1197,6 +1215,11 @@ namespace TSTerrainGenerator.UI
             UiFactory.Stretch(canvasRt, 1f, 1f, 1f, 1f);
             _mapCanvas = canvasRt.gameObject.AddComponent<InteractiveMapCanvas>();
             _mapCanvas.EnsureInitialized();
+
+            CreateCardinalCompassBadge(canvasFrame, "С", new Vector2(0.5f, 1f), new Vector2(0f, -4f));
+            CreateCardinalCompassBadge(canvasFrame, "Ю", new Vector2(0.5f, 0f), new Vector2(0f, 4f));
+            CreateCardinalCompassBadge(canvasFrame, "З", new Vector2(0f, 0.5f), new Vector2(4f, 0f));
+            CreateCardinalCompassBadge(canvasFrame, "В", new Vector2(1f, 0.5f), new Vector2(-4f, 0f));
 
             _mapCanvas.OnStrokeBegin += HandleStrokeBegin;
             _mapCanvas.OnStrokeSegment += HandleStrokeSegment;

@@ -69,18 +69,18 @@ namespace TSTerrainGenerator.Core
     public static class PropCatalog
     {
         // --- A. Standalone Trees & Bushes ---
-        private static readonly PropDef TreeOak01 = new PropDef("28b95682-24d4-48c1-ae40-c5f02404c9b1", "Tree 01", "Дуб", PropCategory.Trees, 0.72f, 2.72f, 0f, 1.35f, isLarge: true);
+        private static readonly PropDef TreeOak01 = new PropDef("28b95682-24d4-48c1-ae40-c5f02404c9b1", "Tree 01", "Дуб", PropCategory.Trees, 0.72f, 2.72f, 0f, 1.55f, isLarge: true);
         private static readonly PropDef TreeOakSolitary = new PropDef("28b95682-24d4-48c1-ae40-c5f02404c9b1", "Tree 01", "Одинокий дуб", PropCategory.Trees, 0.72f, 2.72f, 0f, 0.32f, isLarge: true);
         private static readonly PropDef TreeCypress01 = new PropDef("63b75cb6-2493-4364-8acb-9343304adaf6", "cypress_tree_01", "Кипарис", PropCategory.Trees, 0.38f, 3.91f, 0f, 0.90f, isLarge: true);
         private static readonly PropDef TreeCherry01 = new PropDef("e2dee7d0-6ca3-4369-925e-318dc6ab92fd", "cherry_blossom_01", "Сакура (малая)", PropCategory.Trees, 0.62f, 1.72f, 0f, 0.18f, isLarge: true);
         private static readonly PropDef TreeCherry05 = new PropDef("8d04358c-460b-4ef9-961b-1e9545a82a02", "cherry_blossom_05", "Сакура (средняя)", PropCategory.Trees, 0.66f, 2.30f, 0f, 0.14f, isLarge: true);
-        private static readonly PropDef TreePineGreen = new PropDef("3f883945-6d03-4a4b-a1bb-511213c3b9da", "Stackable Pine Top", "Ель зелёная", PropCategory.Trees, 0.74f, 2.42f, 0f, 1.35f, isLarge: true);
+        private static readonly PropDef TreePineGreen = new PropDef("3f883945-6d03-4a4b-a1bb-511213c3b9da", "Stackable Pine Top", "Ель зелёная", PropCategory.Trees, 0.74f, 2.42f, 0f, 1.50f, isLarge: true);
         private static readonly PropDef TreePineSnow = new PropDef("2d376ad1-ceb0-4014-b46f-20805d0dcf78", "Stackable Pine Top (Snow)", "Ель заснеженная", PropCategory.Trees, 0.74f, 2.42f, 0f, 1.65f, isLarge: true);
-        private static readonly PropDef TreeDead01 = new PropDef("ecac8c32-c044-4e97-8d8f-157a83968956", "Dead Tree 01", "Сухое дерево (большое)", PropCategory.Trees, 0.78f, 4.17f, 0f, 0.90f, isLarge: true);
-        private static readonly PropDef TreeDead01Snow = new PropDef("24f43e36-e8a4-4ea9-80b3-be32045eb75c", "Dead Tree 01 (Snow)", "Заснеженное сухое дерево", PropCategory.Trees, 0.78f, 4.17f, 0f, 0.75f, isLarge: true);
-        private static readonly PropDef TreeMapleAutumn = new PropDef("96cf5f92-9d99-47f1-a0e2-dc1da1c9be4a", "Dead Tree 01 falling Maple leaves", "Осенний клён", PropCategory.Trees, 0.78f, 4.17f, 0f, 0.85f, isLarge: true);
-        private static readonly PropDef TreeDead02 = new PropDef("afc09e2f-3673-4f91-b8b1-5b9df1537da6", "Dead Tree 02", "Сухое дерево (среднее)", PropCategory.Trees, 0.48f, 2.51f, 0f, 0.95f, isLarge: true);
-        private static readonly PropDef TreeDead03 = new PropDef("431d6291-4b36-4c52-89da-db337a0c6073", "Dead Tree 03", "Корявое сухое дерево", PropCategory.Trees, 0.72f, 3.29f, 0f, 0.85f, isLarge: true);
+        private static readonly PropDef TreeDead01 = new PropDef("ecac8c32-c044-4e97-8d8f-157a83968956", "Dead Tree 01", "Сухое дерево (большое)", PropCategory.Trees, 0.78f, 4.17f, 0f, 0.12f, isLarge: true);
+        private static readonly PropDef TreeDead01Snow = new PropDef("24f43e36-e8a4-4ea9-80b3-be32045eb75c", "Dead Tree 01 (Snow)", "Заснеженное сухое дерево", PropCategory.Trees, 0.78f, 4.17f, 0f, 0.14f, isLarge: true);
+        private static readonly PropDef TreeMapleAutumn = new PropDef("96cf5f92-9d99-47f1-a0e2-dc1da1c9be4a", "Dead Tree 01 falling Maple leaves", "Осенний клён", PropCategory.Trees, 0.78f, 4.17f, 0f, 0.10f, isLarge: true);
+        private static readonly PropDef TreeDead02 = new PropDef("afc09e2f-3673-4f91-b8b1-5b9df1537da6", "Dead Tree 02", "Сухое дерево (среднее)", PropCategory.Trees, 0.48f, 2.51f, 0f, 0.14f, isLarge: true);
+        private static readonly PropDef TreeDead03 = new PropDef("431d6291-4b36-4c52-89da-db337a0c6073", "Dead Tree 03", "Корявое сухое дерево", PropCategory.Trees, 0.72f, 3.29f, 0f, 0.12f, isLarge: true);
         private static readonly PropDef TreeHellCrisp = new PropDef("42b019d8-6973-48f6-92e7-26d35621dab1", "hell_tree_crisp", "Обугленное дерево", PropCategory.Trees, 0.42f, 2.44f, 0f, 1.35f, isLarge: true);
         private static readonly PropDef TreePalm01 = new PropDef("4d2eb6a6-781f-4e5d-805f-1bb591579365", "Palm Tree 01", "Пальма 1", PropCategory.Trees, 0.56f, 2.74f, 0f, 0.85f, isLarge: true);
         private static readonly PropDef TreePalm02 = new PropDef("3ecafe71-bba7-4580-b7c4-694b47303b2f", "Palm Tree 02", "Пальма 2", PropCategory.Trees, 0.64f, 3.48f, 0f, 0.80f, isLarge: true);
@@ -112,8 +112,8 @@ namespace TSTerrainGenerator.Core
         private static readonly PropDef PlumeriaFlower = new PropDef("c04bb850-c0fb-4621-9980-53cb3935f72f", "plumeria flower", "Полевые цветы", PropCategory.Grass, 0.42f, 0.50f, 0f, 1.20f);
         private static readonly PropDef BrushRose01 = new PropDef("6cbbf084-41fb-42be-a5a0-ba3988bbd345", "brush_rose_01", "Дикие розы", PropCategory.Grass, 0.44f, 0.53f, 0f, 1.05f);
         private static readonly PropDef CherryPetals01 = new PropDef("628ad431-e66e-4551-a8ed-ba0ce115b141", "cherryblossom_flowers_01", "Опавшие лепестки", PropCategory.Grass, 0.48f, 0.25f, 0f, 0.45f);
-        private static readonly PropDef MapleLeaves01 = new PropDef("e391e24f-6d92-4e9d-9500-1289d739554e", "Maple leaves pile 01", "Опавшая листва 1", PropCategory.Grass, 0.50f, 0.37f, 0f, 1.00f);
-        private static readonly PropDef MapleLeaves02 = new PropDef("a5eb26fd-6d44-4101-8d48-38ae3358045a", "Maple leaves pile 02", "Опавшая листва 2", PropCategory.Grass, 0.48f, 0.08f, 0f, 0.90f);
+        private static readonly PropDef MapleLeaves01 = new PropDef("e391e24f-6d92-4e9d-9500-1289d739554e", "Maple leaves pile 01", "Опавшая листва 1", PropCategory.Grass, 0.50f, 0.37f, 0f, 0.10f);
+        private static readonly PropDef MapleLeaves02 = new PropDef("a5eb26fd-6d44-4101-8d48-38ae3358045a", "Maple leaves pile 02", "Опавшая листва 2", PropCategory.Grass, 0.48f, 0.08f, 0f, 0.45f);
         private static readonly PropDef ForestPinecones = new PropDef("2b7c37c4-8dff-4095-873e-592031892dec", "pine 01", "Хвоя и шишки", PropCategory.Grass, 0.48f, 0.20f, 0f, 1.55f);
         private static readonly PropDef CactusRoundGroup = new PropDef("d1376c81-4b7e-4fe8-b4a1-20b3379caed0", "Cactus round group", "Шаровидные кактусы", PropCategory.Grass, 0.36f, 0.25f, 0f, 1.15f);
         private static readonly PropDef CactusRoundSingle = new PropDef("6d5f9341-398c-4ae4-847b-2a59f88bcb4e", "Cactus round single 01", "Малый кактус", PropCategory.Grass, 0.24f, 0.28f, 0f, 1.30f);
@@ -453,11 +453,6 @@ namespace TSTerrainGenerator.Core
             BuildUnderwaterBedPools();
             foreach (var kv in UnderwaterBedPools) Collect(kv.Value);
 
-            Collect(RoadCutModeratePool);
-            Collect(RoadCutDeepPool);
-            Collect(RoadCutAridPool);
-            Collect(RoadEmbankmentPool);
-            Collect(RoadEmbankmentStoneOnlyPool);
             Collect(AllBridgeStructuralProps);
 
             AllUniqueProps = unique.ToArray();
