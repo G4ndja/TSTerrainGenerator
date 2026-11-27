@@ -238,31 +238,55 @@ namespace TSTerrainGenerator.Core
                     float expRocks = settings.RocksPerCell * globalDensity * rockBiomeMult * rockCluster;
                     float expDebris = settings.DebrisPerCell * globalDensity * debrisBiomeMult * debrisCluster;
 
-                    if (cell.NearestWaterKind == WaterBodyKind.Sea && cell.ShoreDistance <= 6.2f)
+                    // Detect actual 2x2 surface tile material so woodland mushrooms, pinecones, maple leaves & mossy logs
+                    // NEVER spawn on sandy beaches/sandbars or bare gravel riverbars!
+                    bool isSandyTile = cell.TopTile != null && cell.TopTile.Biome == BiomeId.Desert;
+                    bool isTrueInlandDesert = cell.ResolvedBiome == BiomeId.Desert &&
+                                              cell.NearestWaterKind != WaterBodyKind.Sea &&
+                                              cell.ShoreDistance > 3.5f;
+                    bool isSandyBeachTile = isSandyTile && !isTrueInlandDesert;
+                    bool isBareGravelOrRockShore = !isSandyBeachTile && cell.IsShoreline && cell.TopTile != null &&
+                                                   (cell.TopTile.Guid == BiomeCatalog.ShoreGravelPebble.Guid ||
+                                                    cell.TopTile.Guid == BiomeCatalog.ShoreRiverRock.Guid ||
+                                                    cell.TopTile.Guid == BiomeCatalog.ShoreDarkSlate.Guid);
+
+                    WaterBodyKind beachWaterKind = adjacentWaterKind != WaterBodyKind.None
+                        ? adjacentWaterKind
+                        : (cell.NearestWaterKind != WaterBodyKind.None ? cell.NearestWaterKind : WaterBodyKind.Lake);
+
+                    if (isSandyBeachTile)
                     {
-                        // Wide sunlit sea beach: keep open golden sand clear of heavy forest trees,
-                        // while enriching foreshore & tidewrack zone with shells, starfish, barnacles, kelp & driftwood!
                         bool palmBiome = cell.ResolvedBiome == BiomeId.Jungle || cell.ResolvedBiome == BiomeId.Desert;
-                        if (cell.ShoreDistance <= 4.2f)
+                        bool isMarine = beachWaterKind == WaterBodyKind.Sea;
+
+                        expTrees = cell.ShoreDistance < 2.0f
+                            ? 0f
+                            : expTrees * (palmBiome ? 0.24f : 0.06f);
+
+                        if (isMarine)
                         {
-                            expTrees *= palmBiome ? 0.16f : 0.03f;
-                            expGrass *= cell.ShoreDistance <= 2.2f ? 0.55f : 0.35f;
-                            expRocks *= cell.ShoreDistance <= 2.6f ? 1.35f : 0.85f;
-                            expDebris = Math.Max(expDebris, 0.34f * globalDensity) * 1.65f;
+                            expGrass = cell.ShoreDistance <= 3.2f ? expGrass * 0.36f : 0f;
+                            expRocks = Math.Max(expRocks, 0.22f * globalDensity) * (cell.ShoreDistance <= 2.6f ? 1.25f : 0.65f);
+                            expDebris = Math.Max(expDebris, 0.30f * globalDensity) * (cell.ShoreDistance <= 3.0f ? 1.55f : 0.65f);
                         }
                         else
                         {
-                            // Backshore coastal dunes: windswept scrub, sparse dune grass & palms
-                            expTrees *= palmBiome ? 0.65f : 0.32f;
-                            expGrass *= 0.85f;
+                            expGrass = cell.ShoreDistance <= 1.85f ? expGrass * 0.95f : 0f;
+                            expRocks = expRocks * 0.85f;
+                            expDebris = Math.Max(expDebris, 0.18f * globalDensity) * 0.85f;
                         }
+                    }
+                    else if (cell.NearestWaterKind == WaterBodyKind.Sea && cell.ShoreDistance <= 6.2f)
+                    {
+                        bool palmBiome = cell.ResolvedBiome == BiomeId.Jungle || cell.ResolvedBiome == BiomeId.Desert;
+                        expTrees *= palmBiome ? 0.60f : 0.28f;
+                        expGrass *= 0.85f;
                     }
                     else if (isShoreline)
                     {
                         expGrass *= adjacentWaterKind == WaterBodyKind.Stream ? 1.28f : 1.42f;
                         expRocks *= adjacentWaterKind == WaterBodyKind.Stream ? 1.32f : 1.18f;
 
-                        // Keep open sandy beaches & gravel riverbars visually clear of heavy tree trunks right on the water line
                         bool woodlandOrBog = cell.ResolvedBiome == BiomeId.Forest ||
                                              cell.ResolvedBiome == BiomeId.Jungle ||
                                              cell.ResolvedBiome == BiomeId.Swamp;
@@ -274,10 +298,11 @@ namespace TSTerrainGenerator.Core
                         expGrass *= 1.18f;
                     }
 
-                    // Smooth Roadside Verge Transition (eliminates bald strips along roads!):
+                    // Smooth Roadside Verge Transition (eliminates bald strips along roads, while respecting sandy beaches!):
                     // - Inner verge (0 < RoadDistance <= 1.65): small pebbles, wildflowers, ferns & low bushes (0 giant trees/boulders).
                     // - Outer blend (1.65 < RoadDistance <= 3.60): smooth feather from low verge flora/shrubs into full biome canopy.
-                    bool isNearRoadVerge = !cell.IsRoad && cell.RoadDistance > 0f && cell.RoadDistance <= 3.60f;
+                    bool isNearRoadVerge = !isSandyBeachTile && !isBareGravelOrRockShore &&
+                                           !cell.IsRoad && cell.RoadDistance > 0f && cell.RoadDistance <= 3.60f;
                     float roadVergeBlendT = 1f; // 0 = 100% low roadside verge pool, 1 = 100% full biome pool
                     if (isNearRoadVerge)
                     {
@@ -358,9 +383,11 @@ namespace TSTerrainGenerator.Core
                         if (desired <= 0)
                             continue;
 
-                        var biomePool = PropCatalog.GetPropsForBiome(cell.ResolvedBiome, cat);
-                        var shorePool = isShoreline
-                            ? PropCatalog.GetShorelinePropsForWaterKind(cell.ResolvedBiome, adjacentWaterKind, cat)
+                        var biomePool = isSandyBeachTile
+                            ? PropCatalog.GetSandyBeachProps(beachWaterKind, cell.ResolvedBiome, cell.ShoreDistance, cat)
+                            : PropCatalog.GetPropsForBiome(cell.ResolvedBiome, cat);
+                        var shorePool = (!isSandyBeachTile && (isShoreline || isBareGravelOrRockShore))
+                            ? PropCatalog.GetShorelinePropsForWaterKind(cell.ResolvedBiome, beachWaterKind, cat)
                             : null;
                         var vergePool = isNearRoadVerge
                             ? PropCatalog.GetRoadsideVergeProps(cell.ResolvedBiome, cat)
@@ -394,7 +421,17 @@ namespace TSTerrainGenerator.Core
                             }
 
                             IReadOnlyList<PropDef> pool = biomePool;
-                            if (vergePool != null && vergePool.Count > 0 && propMask < TerrainPaintOverlay.PropMaskAllBiome)
+                            if (isSandyBeachTile && propMask < TerrainPaintOverlay.PropMaskAllBiome)
+                            {
+                                // 100% strict sandy beach pool on sand tiles -> 0 mushrooms, 0 pinecones, 0 maple leaves, 0 mossy logs!
+                                pool = biomePool;
+                            }
+                            else if (isBareGravelOrRockShore && shorePool != null && shorePool.Count > 0 && propMask < TerrainPaintOverlay.PropMaskAllBiome)
+                            {
+                                // Bare river gravel / coastal rock uses shoreline pool without leaking woodland mushrooms
+                                pool = shorePool;
+                            }
+                            else if (vergePool != null && vergePool.Count > 0 && propMask < TerrainPaintOverlay.PropMaskAllBiome)
                             {
                                 float vergePref = 1.0f - roadVergeBlendT * 0.92f;
                                 if (biomePool.Count == 0 || PerlinNoise2D.Hash01(settings.Seed, gx, gz, catSalt + 19 + k * 13) < vergePref)
@@ -402,7 +439,7 @@ namespace TSTerrainGenerator.Core
                             }
                             else if (shorePool != null && shorePool.Count > 0)
                             {
-                                float shorePref = adjacentWaterKind == WaterBodyKind.Sea ? 0.88f : 0.60f;
+                                float shorePref = beachWaterKind == WaterBodyKind.Sea ? 0.94f : 0.65f;
                                 if (biomePool.Count == 0 || PerlinNoise2D.Hash01(settings.Seed, gx, gz, catSalt + 13 + k * 7) < shorePref)
                                     pool = shorePool;
                             }

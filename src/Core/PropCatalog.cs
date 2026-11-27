@@ -389,13 +389,14 @@ namespace TSTerrainGenerator.Core
             WaterKindShorelinePools[(WaterBodyKind.Lake, PropCategory.Grass)] = new[] { SwampReed01, SwampReed02, SwampHorsetail01, SwampHorsetail04, SwampHorsetail05, Fern01 };
             WaterKindShorelinePools[(WaterBodyKind.Lake, PropCategory.Rocks)] = new[] { MossRock01, RockSmall, RockPebbles01 };
 
-            // Sea Coastline beach pools: washed-up kelp/seaweed, tidepool reefs & pebbles, shells, starfish, barnacles, driftwood & rare shipwrecks!
-            WaterKindShorelinePools[(WaterBodyKind.Sea, PropCategory.Grass)] = new[] { SeaweedSmall, CoralSmall01, CoralSmall02, Fern01 };
-            WaterKindShorelinePools[(WaterBodyKind.Sea, PropCategory.Rocks)] = new[] { RockPebbles01, RockSmall, ReefRockBottom, ReefRockTop };
+            // Sea Coastline beach pools: washed-up kelp/seaweed, tidepool reefs & sandy pebbles, shells, starfish, barnacles, driftwood & rare shipwrecks!
+            // Strictly excludes woodland mushrooms, pinecones, maple leaves, mossy rocks, and mossy forest logs!
+            WaterKindShorelinePools[(WaterBodyKind.Sea, PropCategory.Grass)] = new[] { SeaweedSmall, CoralSmall01, CoralSmall02 };
+            WaterKindShorelinePools[(WaterBodyKind.Sea, PropCategory.Rocks)] = new[] { RockPebbles01, DesertRockPile, RockSmall, ReefRockBottom, ReefRockTop };
             WaterKindShorelinePools[(WaterBodyKind.Sea, PropCategory.Debris)] = new[]
             {
                 ShellsSet03, SeaStarfishDecor, BlueShell02, BlueShell03, ClamMedium, StarfishSmall,
-                Barnacles01, Barnacles02, LogWithMoss, Root02, WoodPile, CoastalDriftPlank,
+                Barnacles01, Barnacles02, Root02, WoodPile, CoastalDriftPlank,
                 BrokenBarrel, SunkenAnchorSmall, CoastalShipAnchor, CoastalBeachedBoatBow
             };
             WaterKindShorelinePools[(WaterBodyKind.Sea, PropCategory.Trees)] = new[] { BushDead01, TreePalm01, TreePalm02 };
@@ -721,6 +722,65 @@ namespace TSTerrainGenerator.Core
                 all.AddRange(vergePebbles);
                 all.AddRange(vergeDebris);
                 RoadsideVergePools[(biome, PropCategory.AllBiome)] = all.ToArray();
+            }
+        }
+
+        private static readonly PropDef[] SeaSandSurfGrass = { SeaweedSmall, CoralSmall01, CoralSmall02 };
+        private static readonly PropDef[] SeaSandRocksSurf = { RockPebbles01, DesertRockPile, RockSmall, ReefRockBottom, ReefRockTop };
+        private static readonly PropDef[] SeaSandRocksDry = { RockPebbles01, DesertRockPile, RockSmall };
+        private static readonly PropDef[] SeaSandDebrisSurf =
+        {
+            ShellsSet03, SeaStarfishDecor, BlueShell02, BlueShell03, ClamMedium, StarfishSmall,
+            Barnacles01, Barnacles02, Root02, WoodPile, CoastalDriftPlank,
+            BrokenBarrel, SunkenAnchorSmall, CoastalShipAnchor, CoastalBeachedBoatBow
+        };
+        private static readonly PropDef[] SeaSandDebrisDry =
+        {
+            ShellsSet03, SeaStarfishDecor, BlueShell02, BlueShell03, StarfishSmall,
+            Root02, WoodPile, CoastalDriftPlank, CoastalShipAnchor, CoastalBeachedBoatBow
+        };
+        private static readonly PropDef[] FreshSandEdgeGrass = { SwampReed01, SwampReed02, SwampHorsetail01, SwampHorsetail04 };
+        private static readonly PropDef[] FreshSandDebris = { ClamMedium, ShellsSet03, Root02, WoodPile };
+        private static readonly PropDef[] TropicalBeachTrees = { TreePalm01, TreePalm02, BushDead01 };
+        private static readonly PropDef[] TemperateBeachScrub = { BushDead01 };
+
+        /// <summary>
+        /// Strict surface-matched prop pool for sandy beach / sandbar 2x2 tiles (ShoreSandSoft & ShoreSandDamp).
+        /// Guarantees 0% woodland mushrooms, pinecones, maple leaves, rose bushes, or mossy forest logs on sand!
+        /// </summary>
+        public static IReadOnlyList<PropDef> GetSandyBeachProps(
+            WaterBodyKind waterKind,
+            BiomeId biome,
+            float shoreDistance,
+            PropCategory category)
+        {
+            bool isMarine = waterKind == WaterBodyKind.Sea;
+            bool isTropical = biome == BiomeId.Jungle || biome == BiomeId.Desert;
+
+            switch (category)
+            {
+                case PropCategory.Trees:
+                    if (shoreDistance < 2.0f)
+                        return EmptyProps;
+                    return isTropical ? TropicalBeachTrees : TemperateBeachScrub;
+
+                case PropCategory.Grass:
+                    if (isMarine)
+                        return shoreDistance <= 3.2f ? SeaSandSurfGrass : EmptyProps;
+                    return shoreDistance <= 1.85f ? FreshSandEdgeGrass : EmptyProps;
+
+                case PropCategory.Rocks:
+                    if (isMarine && shoreDistance <= 2.6f)
+                        return SeaSandRocksSurf;
+                    return SeaSandRocksDry;
+
+                case PropCategory.Debris:
+                    if (isMarine)
+                        return shoreDistance <= 3.0f ? SeaSandDebrisSurf : SeaSandDebrisDry;
+                    return FreshSandDebris;
+
+                default:
+                    return isMarine ? SeaSandDebrisSurf : FreshSandDebris;
             }
         }
 

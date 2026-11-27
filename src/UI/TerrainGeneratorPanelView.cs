@@ -133,7 +133,6 @@ namespace TSTerrainGenerator.UI
         private LabeledSliderControl _grassPerCellSlider;
         private LabeledSliderControl _rocksPerCellSlider;
         private LabeledSliderControl _debrisPerCellSlider;
-        private StyledButton _propsAvoidRoadsToggleBtn;
         private StyledButton _propsAvoidSteepSlopesToggleBtn;
         private StyledButton _showPropsOnPreviewToggleBtn;
         private Outline _detailsStatsBoxBorder;
