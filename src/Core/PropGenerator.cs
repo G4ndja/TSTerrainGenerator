@@ -110,10 +110,11 @@ namespace TSTerrainGenerator.Core
                     if (cell.IsRoad && propMask < TerrainPaintOverlay.PropMaskAllBiome)
                         continue;
 
-                    // 3. Neighbor inspection: max orthogonal slope, adjacent water kind, and near-land detection
+                    // 3. Neighbor inspection: max orthogonal slope, adjacent water kind, near-land, and bridge portal clearance
                     int maxOrthoDelta = 0;
                     WaterBodyKind adjacentWaterKind = WaterBodyKind.None;
                     bool isNearLand = false;
+                    bool touchesBridge = false;
 
                     for (int dir = 0; dir < 4; dir++)
                     {
@@ -131,6 +132,23 @@ namespace TSTerrainGenerator.Core
                             adjacentWaterKind = PickPrimaryWaterKind(adjacentWaterKind, nb.WaterKind);
                         else
                             isNearLand = true;
+                    }
+
+                    for (int dz = -1; dz <= 1 && !touchesBridge; dz++)
+                    {
+                        int nz = gz + dz;
+                        if ((uint)nz >= (uint)d) continue;
+                        for (int dx = -1; dx <= 1; dx++)
+                        {
+                            if (dx == 0 && dz == 0) continue;
+                            int nx = gx + dx;
+                            if ((uint)nx >= (uint)w) continue;
+                            if (result.Cells[nx, nz].IsBridge)
+                            {
+                                touchesBridge = true;
+                                break;
+                            }
+                        }
                     }
 
                     bool isWideSeaBeach = !cell.IsWater && cell.NearestWaterKind == WaterBodyKind.Sea && cell.ShoreDistance <= 5.2f;
@@ -403,8 +421,8 @@ namespace TSTerrainGenerator.Core
 
                         for (int k = 0; k < desired && cellPlacedCount < maxPerCell; k++)
                         {
-                            bool allowLarge = cellLargeCount < maxLargePerCell;
-                            bool cellAllowWideRocks = allowWideRocks;
+                            bool allowLarge = cellLargeCount < maxLargePerCell && !touchesBridge;
+                            bool cellAllowWideRocks = allowWideRocks && !touchesBridge;
 
                             if (isNearRoadVerge && propMask < TerrainPaintOverlay.PropMaskAllBiome)
                             {
@@ -794,8 +812,9 @@ namespace TSTerrainGenerator.Core
 
             float deckBottomY = cell.ElevationStep * TerrainGenerationResult.TileStepHeightUnits;
             float deckTopY = (cell.ElevationStep + 1) * TerrainGenerationResult.TileStepHeightUnits;
-            float bedFloorY = Math.Max(0f, cell.WaterBedStep * TerrainGenerationResult.TileStepHeightUnits + 0.02f);
-            float bedTopY = (cell.WaterBedStep + 1) * TerrainGenerationResult.TileStepHeightUnits;
+            int underStep = cell.IsBridgeOverWater ? cell.WaterBedStep : cell.BridgeUnderGroundStep;
+            float bedFloorY = Math.Max(0f, underStep * TerrainGenerationResult.TileStepHeightUnits + 0.02f);
+            float bedTopY = (underStep + 1) * TerrainGenerationResult.TileStepHeightUnits;
 
             bool isStone = cell.IsStoneBridge;
             PropDef railProp = isStone
@@ -806,7 +825,7 @@ namespace TSTerrainGenerator.Core
             int openSideMask = 0; // bit 0=N, 1=E, 2=S, 3=W
             int placedInCell = 0;
 
-            // 1. Continuous 2m Side Railings / Parapets ONLY on open water-drop edges (walkway stays 100% open!)
+            // 1. Continuous 2m Side Railings / Parapets along the entire extended bridge span (walkway & road ends stay 100% open!)
             for (int dir = 0; dir < 4; dir++)
             {
                 int nx = gx + OrthoDx[dir];
@@ -816,10 +835,6 @@ namespace TSTerrainGenerator.Core
 
                 ref TerrainCell2x2 nb = ref result.Cells[nx, nz];
                 if (nb.IsRoad)
-                    continue;
-
-                bool isOpenWaterOrDrop = nb.IsWater || (cell.ElevationStep - nb.ElevationStep) >= 2;
-                if (!isOpenWaterOrDrop)
                     continue;
 
                 openSideMask |= (1 << dir);
@@ -852,9 +867,11 @@ namespace TSTerrainGenerator.Core
                 placedInCell++;
             }
 
-            // 2. Underwater-to-Deck Support Piles (Wooden) or Stone Bridge Piers (Stone)
-            //    Strictly socketed between [bedFloorY .. deckTopY - 0.12f] so piles NEVER poke above the bridge deck!
-            bool shouldPlacePierHere = !isStone || (((gx + gz) & 1) == 0);
+            // 2. Underwater-to-Deck or Sloped-Bank-to-Deck Support Piles (Wooden) / Stone Piers (Stone)
+            //    Placed wherever there is open air under the bridge deck (cell.ElevationStep - underStep >= 2)
+            //    and strictly socketed so piles NEVER poke above the bridge deck!
+            bool hasAirUnderDeck = (cell.ElevationStep - underStep) >= 2;
+            bool shouldPlacePierHere = hasAirUnderDeck && (!isStone || (((gx + gz) & 1) == 0));
             if (shouldPlacePierHere && openSideMask != 0)
             {
                 for (int dir = 0; dir < 4; dir++)

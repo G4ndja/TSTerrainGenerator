@@ -1342,8 +1342,54 @@ namespace TSTerrainGenerator.Core
             var origStep = (float[,])net.FinalStepFloat.Clone();
             var roadCells = new List<GridPoint>(net.RoadCellCount);
             var inwardDist = new float[w, d];
+            var waterDist = new float[w, d];
             var heap = new MinHeap(Math.Min(4096, w * d));
             bool hasNonRoad = false;
+            bool anyWater = false;
+
+            for (int gz = 0; gz < d; gz++)
+            {
+                for (int gx = 0; gx < w; gx++)
+                {
+                    if (waterMask[gx, gz])
+                    {
+                        waterDist[gx, gz] = 0f;
+                        heap.Push(gz * w + gx, 0f);
+                        anyWater = true;
+                    }
+                    else
+                    {
+                        waterDist[gx, gz] = 999f;
+                    }
+                }
+            }
+
+            if (anyWater)
+            {
+                while (heap.Count > 0)
+                {
+                    int cur = heap.Pop(out float curWDist);
+                    int cx = cur % w;
+                    int cz = cur / w;
+                    if (curWDist > waterDist[cx, cz] + 1e-4f)
+                        continue;
+
+                    for (int dir = 0; dir < 8; dir++)
+                    {
+                        int nx = cx + Dir8Dx[dir];
+                        int nz = cz + Dir8Dz[dir];
+                        if ((uint)nx >= (uint)w || (uint)nz >= (uint)d)
+                            continue;
+                        float nextWDist = curWDist + Dir8StepLen[dir];
+                        if (nextWDist + 1e-4f < waterDist[nx, nz])
+                        {
+                            waterDist[nx, nz] = nextWDist;
+                            heap.Push(nz * w + nx, nextWDist);
+                        }
+                    }
+                }
+                heap.Clear();
+            }
 
             // 1. Compute inward distance from lateral road boundaries (ignoring map outer border so border-touching roads stay centered)
             for (int gz = 0; gz < d; gz++)
@@ -1609,7 +1655,7 @@ namespace TSTerrainGenerator.Core
                         if ((uint)nx < (uint)w && (uint)nz < (uint)d && waterMask[nx, nz])
                             adjWet++;
                     }
-                    float bridgeClearance = adjWet >= 2 ? 2.0f : 1.55f;
+                    float bridgeClearance = adjWet >= 2 ? 2.25f : 2.0f;
                     float reqBridge = waterSurf + bridgeClearance;
                     if (reqBridge > minBridgeZ[s])
                         minBridgeZ[s] = reqBridge;
@@ -1796,7 +1842,7 @@ namespace TSTerrainGenerator.Core
                     float waterSurf = settings.EnableWaterLevel
                         ? Math.Max(origStep[gx, gz], settings.WaterLevelStep)
                         : origStep[gx, gz];
-                    resolvedZ = Math.Max(resolvedZ, waterSurf + 1.55f);
+                    resolvedZ = Math.Max(resolvedZ, waterSurf + 2.0f);
                 }
 
                 resolvedZ = PerlinNoise2D.Clamp(resolvedZ, 0f, maxAllowedStep);
@@ -1971,6 +2017,14 @@ namespace TSTerrainGenerator.Core
                         graded += (capped - graded) * capW;
                     }
                     graded = Math.Max(orig, Math.Min(rZ, graded));
+
+                    // NEVER let road embankments lift river/stream banks into vertical walls near water!
+                    // Keep shorelines at their natural gentle valley slope (0% embankment fill within 2.2 tiles of water).
+                    if (anyWater && graded > orig && waterDist[gx, gz] < 5.6f)
+                    {
+                        float bankSafeScale = PerlinNoise2D.SmoothStep(2.2f, 5.6f, waterDist[gx, gz]);
+                        graded = orig + (graded - orig) * bankSafeScale;
+                    }
                 }
 
                 // Never pull a dry shoreline bank below an immediately adjacent water cell
@@ -2012,6 +2066,8 @@ namespace TSTerrainGenerator.Core
                     if ((uint)nx >= (uint)w || (uint)(gz + Dir8Dz[dir]) >= (uint)d)
                         continue;
                     if (waterMask[nx, nz])
+                        continue;
+                    if (anyWater && net.IsRoad[nx, nz] && waterDist[nx, nz] < 4.2f)
                         continue;
                     float kw = dir < 4 ? 1.0f : 0.65f;
                     sum += net.FinalStepFloat[nx, nz] * kw;
