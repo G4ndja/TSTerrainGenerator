@@ -74,6 +74,9 @@ namespace TSTerrainGenerator.Core
             (1u << (int)BiomeId.Swamp) |
             (1u << (int)BiomeId.RockyHighlands);
 
+        // UI language (English by default)
+        public UiLanguage Language = UiLanguage.English;
+
         // Grid dimensions in 2x2 tiles (each 2x2 tile is 2.0 x 2.0 TaleSpire units)
         public int GridWidth2x2 = 32;
         public int GridDepth2x2 = 32;
@@ -160,6 +163,9 @@ namespace TSTerrainGenerator.Core
 
         public void ClampAndValidate()
         {
+            if (!Enum.IsDefined(typeof(UiLanguage), Language))
+                Language = UiLanguage.English;
+
             GridWidth2x2 = Math.Clamp(GridWidth2x2, MinGridSize2x2, MaxGridSize2x2);
             GridDepth2x2 = Math.Clamp(GridDepth2x2, MinGridSize2x2, MaxGridSize2x2);
 
@@ -384,11 +390,11 @@ namespace TSTerrainGenerator.Core
         {
             switch (presetId)
             {
-                case 0: return "Эко (≤2)";
-                case 1: return "Стандарт (≤3)";
-                case 2: return "Густой лес (≤3)";
-                case 3: return "Пусто";
-                default: return "Стандарт (≤3)";
+                case 0: return Loc.Tr("Eco (≤2)", "Эко (≤2)");
+                case 1: return Loc.Tr("Standard (≤3)", "Стандарт (≤3)");
+                case 2: return Loc.Tr("Dense (≤3)", "Густой (≤3)");
+                case 3: return Loc.Tr("None", "Пусто");
+                default: return Loc.Tr("Standard (≤3)", "Стандарт (≤3)");
             }
         }
 
@@ -400,12 +406,12 @@ namespace TSTerrainGenerator.Core
         {
             switch (preset)
             {
-                case AutoWaterPreset.None: return "Без воды";
-                case AutoWaterPreset.ThroughRiver: return "Река";
-                case AutoWaterPreset.RiverAndTributaries: return "Река и притоки";
-                case AutoWaterPreset.Lakeland: return "Озёрный край";
-                case AutoWaterPreset.GreatLake: return "Большое озеро";
-                case AutoWaterPreset.SeaCoast: return "Морской берег";
+                case AutoWaterPreset.None: return Loc.Tr("No Water", "Без воды");
+                case AutoWaterPreset.ThroughRiver: return Loc.Tr("River", "Река");
+                case AutoWaterPreset.RiverAndTributaries: return Loc.Tr("River & Forks", "Река и притоки");
+                case AutoWaterPreset.Lakeland: return Loc.Tr("Lakeland", "Озёрный край");
+                case AutoWaterPreset.GreatLake: return Loc.Tr("Great Lake", "Большое озеро");
+                case AutoWaterPreset.SeaCoast: return Loc.Tr("Sea Coast", "Морской берег");
                 default: return preset.ToString();
             }
         }
@@ -414,9 +420,9 @@ namespace TSTerrainGenerator.Core
         {
             switch (style)
             {
-                case BridgeStyle.AutoByRoad: return "Авто (по дороге)";
-                case BridgeStyle.Wooden: return "Деревянный";
-                case BridgeStyle.Stone: return "Каменный";
+                case BridgeStyle.AutoByRoad: return Loc.Tr("Auto (by Road)", "Авто (по дороге)");
+                case BridgeStyle.Wooden: return Loc.Tr("Wooden", "Деревянный");
+                case BridgeStyle.Stone: return Loc.Tr("Stone", "Каменный");
                 default: return style.ToString();
             }
         }
@@ -425,9 +431,9 @@ namespace TSTerrainGenerator.Core
         {
             switch (dir)
             {
-                case RiverFlowDirection.AutoByRelief: return "Авто (по уклону)";
-                case RiverFlowDirection.TopToBottom: return "Сверху вниз";
-                case RiverFlowDirection.Horizontal: return "По горизонтали";
+                case RiverFlowDirection.AutoByRelief: return Loc.Tr("Auto (Slope)", "Авто (по уклону)");
+                case RiverFlowDirection.TopToBottom: return Loc.Tr("North → South", "Сверху вниз");
+                case RiverFlowDirection.Horizontal: return Loc.Tr("Horizontal", "По горизонтали");
                 default: return dir.ToString();
             }
         }
@@ -436,25 +442,25 @@ namespace TSTerrainGenerator.Core
         {
             int clamped = Math.Clamp(offsetSteps, -4, 4);
             if (clamped == 0)
-                return "0 (Вровень)";
+                return Loc.Tr("0 (Flush)", "0 (Вровень)");
 
             float units = Math.Abs(clamped) * 0.5f;
             string unitsStr = units.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
             if (clamped < 0)
-                return $"{clamped} сл. (Выемка −{unitsStr} ед.)";
-            return $"+{clamped} сл. (Насыпь +{unitsStr} ед.)";
+                return Loc.Tr($"{clamped} sl. (Cut −{unitsStr} u.)", $"{clamped} сл. (Выемка −{unitsStr} ед.)");
+            return Loc.Tr($"+{clamped} sl. (Fill +{unitsStr} u.)", $"+{clamped} сл. (Насыпь +{unitsStr} ед.)");
         }
 
         public static string GetReliefProfileNameRu(ReliefProfile profile)
         {
             switch (profile)
             {
-                case ReliefProfile.Plains: return "Равнина";
-                case ReliefProfile.RollingHills: return "Холмы";
-                case ReliefProfile.MountainRidges: return "Горы и Хребты";
-                case ReliefProfile.TerracedPlateau: return "Плато и Террасы";
-                case ReliefProfile.ValleyCanyon: return "Долина / Каньон";
-                case ReliefProfile.Island: return "Остров";
+                case ReliefProfile.Plains: return Loc.Tr("Plains", "Равнина");
+                case ReliefProfile.RollingHills: return Loc.Tr("Rolling Hills", "Холмы");
+                case ReliefProfile.MountainRidges: return Loc.Tr("Mountains", "Горы и Хребты");
+                case ReliefProfile.TerracedPlateau: return Loc.Tr("Plateau & Steps", "Плато и Террасы");
+                case ReliefProfile.ValleyCanyon: return Loc.Tr("Valley / Canyon", "Долина / Каньон");
+                case ReliefProfile.Island: return Loc.Tr("Island", "Остров");
                 default: return profile.ToString();
             }
         }
@@ -463,12 +469,12 @@ namespace TSTerrainGenerator.Core
         {
             switch (mode)
             {
-                case BiomeBlendMode.SingleBiome: return "Один биом";
-                case BiomeBlendMode.DualPerlinPatches: return "2 биома: Пятна";
-                case BiomeBlendMode.DualElevation: return "2 биома: Высота";
-                case BiomeBlendMode.DualGradient: return "2 биома: Фронт";
-                case BiomeBlendMode.DualRadial: return "2 биома: Оазис";
-                case BiomeBlendMode.MultiBiomeClimate: return "Мульти-климат";
+                case BiomeBlendMode.SingleBiome: return Loc.Tr("Single Biome", "Один биом");
+                case BiomeBlendMode.DualPerlinPatches: return Loc.Tr("2 Biomes: Patches", "2 биома: Пятна");
+                case BiomeBlendMode.DualElevation: return Loc.Tr("2 Biomes: Height", "2 биома: Высота");
+                case BiomeBlendMode.DualGradient: return Loc.Tr("2 Biomes: Front", "2 биома: Фронт");
+                case BiomeBlendMode.DualRadial: return Loc.Tr("2 Biomes: Oasis", "2 биома: Оазис");
+                case BiomeBlendMode.MultiBiomeClimate: return Loc.Tr("Multi-Climate", "Мульти-климат");
                 default: return mode.ToString();
             }
         }

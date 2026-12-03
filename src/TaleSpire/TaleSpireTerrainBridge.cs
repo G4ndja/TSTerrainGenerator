@@ -365,22 +365,22 @@ namespace TSTerrainGenerator.TaleSpire
             {
                 if (!BoardSessionManager.HasInstance || !BoardSessionManager.InBoard || BoardSessionManager.Board == null)
                 {
-                    statusMessage = "Откройте доску (Board) в TaleSpire.";
+                    statusMessage = Loc.Tr("Open a Board in TaleSpire first.", "Откройте доску (Board) в TaleSpire.");
                     return false;
                 }
 
                 if (!LocalClient.HasInstance || !LocalClient.IsInGmMode)
                 {
-                    statusMessage = "Включите режим Мастера (GM Mode / Tab).";
+                    statusMessage = Loc.Tr("Switch to GM Mode (Tab) to generate terrain.", "Включите режим Мастера (GM Mode / Tab).");
                     return false;
                 }
 
-                statusMessage = "Готово к генерации на доске.";
+                statusMessage = Loc.Tr("Ready to generate on board.", "Готово к генерации на доске.");
                 return true;
             }
             catch (Exception ex)
             {
-                statusMessage = $"Ожидание доски ({ex.Message}).";
+                statusMessage = Loc.Tr($"Waiting for board ({ex.Message}).", $"Ожидание доски ({ex.Message}).");
                 return false;
             }
         }
@@ -476,7 +476,7 @@ namespace TSTerrainGenerator.TaleSpire
 
             if (terrain == null || terrain.TotalPlaceableCount == 0)
             {
-                statusMessage = "Нет тайлов для размещения.";
+                statusMessage = Loc.Tr("No tiles to place.", "Нет тайлов для размещения.");
                 return false;
             }
 
@@ -491,8 +491,9 @@ namespace TSTerrainGenerator.TaleSpire
                 {
                     if (incomingAssets + ShaderSlotSafetyMargin > maxSlots)
                     {
-                        statusMessage =
-                            $"Карта ({incomingAssets:N0} об.) превышает буфер рендера TaleSpire ({maxSlots:N0}). Снизьте высоту или выберите «Эко (≤2)».";
+                        statusMessage = Loc.Tr(
+                            $"Map ({incomingAssets:N0} obj.) exceeds TaleSpire's render buffer ({maxSlots:N0}). Lower height or pick \"Eco (≤2)\".",
+                            $"Карта ({incomingAssets:N0} об.) превышает буфер рендера TaleSpire ({maxSlots:N0}). Снизьте высоту или выберите «Эко (≤2)».");
                         logger?.LogWarning(statusMessage);
                         return false;
                     }
@@ -504,8 +505,12 @@ namespace TSTerrainGenerator.TaleSpire
                     if (!willEvictDeletedHistory && incomingAssets + ShaderSlotSafetyMargin > freeSlots)
                     {
                         statusMessage = (!settings.ClearTargetAreaBeforePlace && _placedRegions.Count > 0)
-                            ? $"Свободно {freeSlots:N0} слотов рендера, нужно {incomingAssets:N0}. Нажмите «🗑 Сброс» или включите авто-очистку в «Слои»."
-                            : $"Буфер истории TaleSpire заполнен (свободно {freeSlots:N0} из {maxSlots:N0}, нужно {incomingAssets:N0}). Перезайдите на доску или снизьте плотность деталей.";
+                            ? Loc.Tr(
+                                $"{freeSlots:N0} render slots free, need {incomingAssets:N0}. Click \"🗑 Clear\" or enable auto-clear in \"Layers\".",
+                                $"Свободно {freeSlots:N0} слотов рендера, нужно {incomingAssets:N0}. Нажмите «🗑 Сброс» или включите авто-очистку в «Слои».")
+                            : Loc.Tr(
+                                $"TaleSpire history buffer is full ({freeSlots:N0} / {maxSlots:N0} free, need {incomingAssets:N0}). Re-enter the board or lower detail density.",
+                                $"Буфер истории TaleSpire заполнен (свободно {freeSlots:N0} из {maxSlots:N0}, нужно {incomingAssets:N0}). Перезайдите на доску или снизьте плотность деталей.");
                         logger?.LogWarning(statusMessage);
                         return false;
                     }
@@ -519,8 +524,12 @@ namespace TSTerrainGenerator.TaleSpire
                     if (projectedAssets > HardLiveAssetSafetyLimit)
                     {
                         statusMessage = incomingAssets > HardLiveAssetSafetyLimit
-                            ? $"Карта ({incomingAssets:N0} об.) превышает безопасный предел ({HardLiveAssetSafetyLimit:N0}). Снизьте плотность деталей («Эко ≤2»)."
-                            : $"На доске уже ~{_estimatedLiveAssets:N0} об. (+{incomingAssets:N0}). Нажмите «🗑 Сброс» перед генерацией.";
+                            ? Loc.Tr(
+                                $"Map ({incomingAssets:N0} obj.) exceeds safety limit ({HardLiveAssetSafetyLimit:N0}). Lower detail density (\"Eco ≤2\").",
+                                $"Карта ({incomingAssets:N0} об.) превышает безопасный предел ({HardLiveAssetSafetyLimit:N0}). Снизьте плотность деталей («Эко ≤2»).")
+                            : Loc.Tr(
+                                $"Board already has ~{_estimatedLiveAssets:N0} obj. (+{incomingAssets:N0}). Click \"🗑 Clear\" before generating.",
+                                $"На доске уже ~{_estimatedLiveAssets:N0} об. (+{incomingAssets:N0}). Нажмите «🗑 Сброс» перед генерацией.");
                         logger?.LogWarning(statusMessage);
                         return false;
                     }
@@ -559,7 +568,7 @@ namespace TSTerrainGenerator.TaleSpire
                 List<BuiltSlabV2Payload> chunks = SlabV2Builder.BuildChunkedSlabs(terrain.PlacedTiles, terrain.Props);
                 if (chunks.Count == 0)
                 {
-                    statusMessage = "Не удалось собрать V2 Slab буфер.";
+                    statusMessage = Loc.Tr("Failed to build V2 Slab payload.", "Не удалось собрать V2 Slab буфер.");
                     return false;
                 }
 
@@ -624,12 +633,16 @@ namespace TSTerrainGenerator.TaleSpire
                 _cooldownFrames = _totalDeleteSectors > 0 ? 1 : 2;
 
                 string propInfo = terrain.TotalPropCount > 0
-                    ? $" + {terrain.TotalPropCount:N0} дет."
+                    ? Loc.Tr($" + {terrain.TotalPropCount:N0} props", $" + {terrain.TotalPropCount:N0} дет.")
                     : string.Empty;
 
                 statusMessage = totalWaves > 1
-                    ? $"Поэтапная постройка {terrain.WorldWidthUnits:0}×{terrain.WorldDepthUnits:0} ({totalWaves} волн, {chunks.Count} секц., {incomingAssets:N0} об.)..."
-                    : $"Размещение {terrain.WorldWidthUnits:0}×{terrain.WorldDepthUnits:0} ({chunks.Count} секц., {terrain.TotalPlacedTileCount:N0} тайл.{propInfo})...";
+                    ? Loc.Tr(
+                        $"Streaming {terrain.WorldWidthUnits:0}×{terrain.WorldDepthUnits:0} ({totalWaves} waves, {chunks.Count} chunks, {incomingAssets:N0} obj.)...",
+                        $"Поэтапная постройка {terrain.WorldWidthUnits:0}×{terrain.WorldDepthUnits:0} ({totalWaves} волн, {chunks.Count} секц., {incomingAssets:N0} об.)...")
+                    : Loc.Tr(
+                        $"Placing {terrain.WorldWidthUnits:0}×{terrain.WorldDepthUnits:0} ({chunks.Count} chunks, {terrain.TotalPlacedTileCount:N0} tiles{propInfo})...",
+                        $"Размещение {terrain.WorldWidthUnits:0}×{terrain.WorldDepthUnits:0} ({chunks.Count} секц., {terrain.TotalPlacedTileCount:N0} тайл.{propInfo})...");
 
                 logger?.LogInfo(statusMessage + $" [CompassAngleI={compassAngleI}, DeleteSectors={_totalDeleteSectors}]");
                 return true;
@@ -637,7 +650,7 @@ namespace TSTerrainGenerator.TaleSpire
             catch (Exception ex)
             {
                 logger?.LogError($"Failed to place generated terrain on board: {ex}");
-                statusMessage = $"Ошибка размещения: {ex.Message}";
+                statusMessage = Loc.Tr($"Placement error: {ex.Message}", $"Ошибка размещения: {ex.Message}");
                 return false;
             }
         }
@@ -712,7 +725,7 @@ namespace TSTerrainGenerator.TaleSpire
 
             if (terrain == null || terrain.TotalPlaceableCount == 0)
             {
-                statusMessage = "Нет тайлов для создания Slab.";
+                statusMessage = Loc.Tr("No tiles to spawn as Slab.", "Нет тайлов для создания Slab.");
                 return false;
             }
 
@@ -720,14 +733,18 @@ namespace TSTerrainGenerator.TaleSpire
             {
                 if (terrain.TotalPlaceableCount > 45000)
                 {
-                    statusMessage = "Ландшафт (>45k об.) велик для курсора. Нажмите «⚡ Сгенерировать на стол».";
+                    statusMessage = Loc.Tr(
+                        "Terrain (>45k obj.) is too large for cursor hand. Click \"⚡ Generate on Board\".",
+                        "Ландшафт (>45k об.) велик для курсора. Нажмите «⚡ Сгенерировать на стол».");
                     return false;
                 }
 
                 var payload = SlabV2Builder.BuildSingleSlab(terrain.PlacedTiles, terrain.Props);
                 if (payload.CompressedGZipBytes.Length > SlabV2Builder.MaxCompressedSlabBytes)
                 {
-                    statusMessage = $"Слэб ({payload.CompressedGZipBytes.Length / 1024f:0.1} КБ > 30 КБ) велик для курсора. Нажмите «⚡ Сгенерировать на стол».";
+                    statusMessage = Loc.Tr(
+                        $"Slab ({payload.CompressedGZipBytes.Length / 1024f:0.1} KB > 30 KB) is too large for cursor. Click \"⚡ Generate on Board\".",
+                        $"Слэб ({payload.CompressedGZipBytes.Length / 1024f:0.1} КБ > 30 КБ) велик для курсора. Нажмите «⚡ Сгенерировать на стол».");
                     return false;
                 }
 
@@ -747,15 +764,19 @@ namespace TSTerrainGenerator.TaleSpire
 
                 TryLockHandSlabToCompass();
 
-                string propInfo = terrain.TotalPropCount > 0 ? $" + {terrain.TotalPropCount} дет." : string.Empty;
-                statusMessage = $"Slab на курсоре по компасу ({terrain.TotalPlacedTileCount} тайл.{propInfo}). Кликните ЛКМ на столе.";
+                string propInfo = terrain.TotalPropCount > 0
+                    ? Loc.Tr($" + {terrain.TotalPropCount} props", $" + {terrain.TotalPropCount} дет.")
+                    : string.Empty;
+                statusMessage = Loc.Tr(
+                    $"Compass-locked Slab in hand ({terrain.TotalPlacedTileCount} tiles{propInfo}). Left-click on board to place.",
+                    $"Slab на курсоре по компасу ({terrain.TotalPlacedTileCount} тайл.{propInfo}). Кликните ЛКМ на столе.");
                 logger?.LogInfo(statusMessage);
                 return true;
             }
             catch (Exception ex)
             {
                 logger?.LogError($"Failed to spawn terrain slab to hand: {ex}");
-                statusMessage = $"Ошибка Slab на курсор: {ex.Message}";
+                statusMessage = Loc.Tr($"Hand Slab error: {ex.Message}", $"Ошибка Slab на курсор: {ex.Message}");
                 return false;
             }
         }
@@ -767,7 +788,7 @@ namespace TSTerrainGenerator.TaleSpire
         {
             if (terrain == null || terrain.TotalPlaceableCount == 0)
             {
-                statusMessage = "Нет тайлов для экспорта в код Slab.";
+                statusMessage = Loc.Tr("No tiles to export as Slab code.", "Нет тайлов для экспорта в код Slab.");
                 return false;
             }
 
@@ -775,7 +796,9 @@ namespace TSTerrainGenerator.TaleSpire
             {
                 if (terrain.TotalPlaceableCount > 45000)
                 {
-                    statusMessage = "Карта (>45k об.) велика для одиночного текстового Slab. Нажмите «⚡ Сгенерировать на стол».";
+                    statusMessage = Loc.Tr(
+                        "Map (>45k obj.) is too large for a single text Slab. Click \"⚡ Generate on Board\".",
+                        "Карта (>45k об.) велика для одиночного текстового Slab. Нажмите «⚡ Сгенерировать на стол».");
                     return false;
                 }
 
@@ -785,12 +808,18 @@ namespace TSTerrainGenerator.TaleSpire
 
                 if (payload.CompressedGZipBytes.Length > SlabV2Builder.MaxCompressedSlabBytes)
                 {
-                    statusMessage = $"Код скопирован ({payload.CompressedGZipBytes.Length / 1024f:0.1} КБ > 30 КБ лимита буфера TaleSpire).";
+                    statusMessage = Loc.Tr(
+                        $"Slab code copied ({payload.CompressedGZipBytes.Length / 1024f:0.1} KB > 30 KB TaleSpire clipboard limit).",
+                        $"Код скопирован ({payload.CompressedGZipBytes.Length / 1024f:0.1} КБ > 30 КБ лимита буфера TaleSpire).");
                 }
                 else
                 {
-                    string propInfo = terrain.TotalPropCount > 0 ? $" + {terrain.TotalPropCount} дет." : string.Empty;
-                    statusMessage = $"Код Slab скопирован ({terrain.TotalPlacedTileCount} тайл.{propInfo}, {payload.CompressedGZipBytes.Length / 1024f:0.1} КБ). Вставьте через Ctrl+V.";
+                    string propInfo = terrain.TotalPropCount > 0
+                        ? Loc.Tr($" + {terrain.TotalPropCount} props", $" + {terrain.TotalPropCount} дет.")
+                        : string.Empty;
+                    statusMessage = Loc.Tr(
+                        $"Slab code copied ({terrain.TotalPlacedTileCount} tiles{propInfo}, {payload.CompressedGZipBytes.Length / 1024f:0.1} KB). Paste with Ctrl+V.",
+                        $"Код Slab скопирован ({terrain.TotalPlacedTileCount} тайл.{propInfo}, {payload.CompressedGZipBytes.Length / 1024f:0.1} КБ). Вставьте через Ctrl+V.");
                 }
 
                 logger?.LogInfo(statusMessage);
@@ -799,7 +828,7 @@ namespace TSTerrainGenerator.TaleSpire
             catch (Exception ex)
             {
                 logger?.LogError($"Failed to copy slab code to clipboard: {ex}");
-                statusMessage = $"Ошибка копирования Slab: {ex.Message}";
+                statusMessage = Loc.Tr($"Copy Slab error: {ex.Message}", $"Ошибка копирования Slab: {ex.Message}");
                 return false;
             }
         }
@@ -832,15 +861,15 @@ namespace TSTerrainGenerator.TaleSpire
                     : (Bounds?)null;
 
                 statusMessage = steps > 1
-                    ? $"Выполнен откат последнего ландшафта ({steps} секций Undo)."
-                    : "Выполнен откат последнего действия (Undo).";
+                    ? Loc.Tr($"Reverted last terrain ({steps} Undo chunks).", $"Выполнен откат последнего ландшафта ({steps} секций Undo).")
+                    : Loc.Tr("Reverted last action (Undo).", "Выполнен откат последнего действия (Undo).");
                 logger?.LogInfo(statusMessage);
                 return true;
             }
             catch (Exception ex)
             {
                 logger?.LogWarning($"Undo failed: {ex.Message}");
-                statusMessage = $"Ошибка Undo: {ex.Message}";
+                statusMessage = Loc.Tr($"Undo error: {ex.Message}", $"Ошибка Undo: {ex.Message}");
                 return false;
             }
         }
@@ -857,7 +886,7 @@ namespace TSTerrainGenerator.TaleSpire
 
             if (_placedRegions.Count == 0 && !_lastGeneratedWorldBounds.HasValue && PendingDeleteSectors.Count == 0)
             {
-                statusMessage = "Нет сохранённой области генерации.";
+                statusMessage = Loc.Tr("No generated terrain region recorded.", "Нет сохранённой области генерации.");
                 return false;
             }
 
@@ -900,8 +929,12 @@ namespace TSTerrainGenerator.TaleSpire
             _areaLoadWaitFrames = 0;
 
             statusMessage = PendingDeleteSectors.Count > 4
-                ? $"Поэтапная очистка области ландшафта (осталось {PendingDeleteSectors.Count} секторов)..."
-                : "Очистка области сгенерированного ландшафта...";
+                ? Loc.Tr(
+                    $"Clearing terrain sectors ({PendingDeleteSectors.Count} sectors remaining)...",
+                    $"Поэтапная очистка области ландшафта (осталось {PendingDeleteSectors.Count} секторов)...")
+                : Loc.Tr(
+                    "Clearing generated terrain area...",
+                    "Очистка области сгенерированного ландшафта...");
             logger?.LogInfo(statusMessage);
             return true;
         }
@@ -974,7 +1007,9 @@ namespace TSTerrainGenerator.TaleSpire
                     {
                         _areaLoadWaitFrames++;
                         if (_areaLoadWaitFrames % 15 == 1)
-                            OnChunkProgressMessage?.Invoke($"Подгрузка дальних секторов для очистки ({_completedDeleteSectors}/{_totalDeleteSectors})...");
+                            OnChunkProgressMessage?.Invoke(Loc.Tr(
+                                $"Loading far sectors for cleanup ({_completedDeleteSectors}/{_totalDeleteSectors})...",
+                                $"Подгрузка дальних секторов для очистки ({_completedDeleteSectors}/{_totalDeleteSectors})..."));
                         return;
                     }
 
@@ -989,7 +1024,9 @@ namespace TSTerrainGenerator.TaleSpire
                 {
                     _cooldownFrames = InterDeleteBatchCooldownFrames;
                     if (_totalDeleteSectors >= 4)
-                        OnChunkProgressMessage?.Invoke($"Очистка старого ландшафта: сектор {_completedDeleteSectors}/{_totalDeleteSectors}...");
+                        OnChunkProgressMessage?.Invoke(Loc.Tr(
+                            $"Clearing previous terrain: sector {_completedDeleteSectors}/{_totalDeleteSectors}...",
+                            $"Очистка старого ландшафта: сектор {_completedDeleteSectors}/{_totalDeleteSectors}..."));
                 }
                 else
                 {
@@ -997,7 +1034,9 @@ namespace TSTerrainGenerator.TaleSpire
                     if (PendingChunks.Count == 0)
                     {
                         ReleaseStreamingFocusPoint();
-                        OnChunkProgressMessage?.Invoke("Область ландшафта полностью очищена.");
+                        OnChunkProgressMessage?.Invoke(Loc.Tr(
+                            "Terrain area completely cleared.",
+                            "Область ландшафта полностью очищена."));
                     }
                 }
                 return;
@@ -1009,7 +1048,9 @@ namespace TSTerrainGenerator.TaleSpire
             {
                 _areaLoadWaitFrames++;
                 if (_areaLoadWaitFrames % 15 == 1)
-                    OnChunkProgressMessage?.Invoke($"Подгрузка сектора карты перед постройкой ({peekChunk.ChunkIndex}/{peekChunk.TotalChunks})...");
+                    OnChunkProgressMessage?.Invoke(Loc.Tr(
+                        $"Loading board sector before placement ({peekChunk.ChunkIndex}/{peekChunk.TotalChunks})...",
+                        $"Подгрузка сектора карты перед постройкой ({peekChunk.ChunkIndex}/{peekChunk.TotalChunks})..."));
                 return;
             }
             _areaLoadWaitFrames = 0;
@@ -1019,7 +1060,9 @@ namespace TSTerrainGenerator.TaleSpire
                 if (PendingChunks.Count == 0)
                 {
                     ReleaseStreamingFocusPoint();
-                    OnChunkProgressMessage?.Invoke($"Генерация завершена: размещено {_currentJobTotalAssets:N0} об. (строго по компасу).");
+                    OnChunkProgressMessage?.Invoke(Loc.Tr(
+                        $"Generation complete: placed {_currentJobTotalAssets:N0} objects (compass-aligned).",
+                        $"Генерация завершена: размещено {_currentJobTotalAssets:N0} об. (строго по компасу)."));
                 }
             }
             else
@@ -1040,7 +1083,7 @@ namespace TSTerrainGenerator.TaleSpire
             if (board == null)
             {
                 CancelPendingPastedChunksOnly();
-                error = "Доска не активна.";
+                error = Loc.Tr("Board is not active.", "Доска не активна.");
                 return false;
             }
 
@@ -1051,7 +1094,9 @@ namespace TSTerrainGenerator.TaleSpire
             if (TryQueryBoardShaderSlots(out _, out int freeSlots, out int maxSlots) &&
                 freeSlots < chunkAssets + ChunkRuntimeShaderGuard)
             {
-                error = $"Остановлено на секции {chunk.ChunkIndex}/{chunk.TotalChunks}: буфер слотов TaleSpire заполнен ({maxSlots:N0}). Перезайдите на доску для очистки кэша.";
+                error = Loc.Tr(
+                    $"Stopped at chunk {chunk.ChunkIndex}/{chunk.TotalChunks}: TaleSpire slot buffer full ({maxSlots:N0}). Re-enter the board to free cache.",
+                    $"Остановлено на секции {chunk.ChunkIndex}/{chunk.TotalChunks}: буфер слотов TaleSpire заполнен ({maxSlots:N0}). Перезайдите на доску для очистки кэша.");
                 logger?.LogWarning(error);
                 return false;
             }
@@ -1065,7 +1110,9 @@ namespace TSTerrainGenerator.TaleSpire
                 if (pushRes != PushToTsClipboardResult.Success || copied == null)
                 {
                     _estimatedLiveAssets = Math.Max(0, _estimatedLiveAssets - chunkAssets);
-                    error = $"TaleSpire отклонил буфер Slab (секция {chunk.ChunkIndex}/{chunk.TotalChunks}): {pushRes}";
+                    error = Loc.Tr(
+                        $"TaleSpire rejected Slab buffer (chunk {chunk.ChunkIndex}/{chunk.TotalChunks}): {pushRes}",
+                        $"TaleSpire отклонил буфер Slab (секция {chunk.ChunkIndex}/{chunk.TotalChunks}): {pushRes}");
                     logger?.LogError(error);
                     return false;
                 }
@@ -1099,11 +1146,12 @@ namespace TSTerrainGenerator.TaleSpire
                         : Mathf.RoundToInt(chunk.ChunkIndex * 100f / chunk.TotalChunks);
 
                     string waveText = chunk.TotalWaves > 1
-                        ? $"Этап {chunk.WaveIndex}/{chunk.TotalWaves} • "
+                        ? Loc.Tr($"Wave {chunk.WaveIndex}/{chunk.TotalWaves} • ", $"Этап {chunk.WaveIndex}/{chunk.TotalWaves} • ")
                         : string.Empty;
 
-                    OnChunkProgressMessage?.Invoke(
-                        $"{waveText}Секция {chunk.ChunkIndex}/{chunk.TotalChunks} ({pct}% — {_currentJobPastedAssets:N0} / {_currentJobTotalAssets:N0} об.)...");
+                    OnChunkProgressMessage?.Invoke(Loc.Tr(
+                        $"{waveText}Chunk {chunk.ChunkIndex}/{chunk.TotalChunks} ({pct}% — {_currentJobPastedAssets:N0} / {_currentJobTotalAssets:N0} obj.)...",
+                        $"{waveText}Секция {chunk.ChunkIndex}/{chunk.TotalChunks} ({pct}% — {_currentJobPastedAssets:N0} / {_currentJobTotalAssets:N0} об.)..."));
                 }
 
                 return true;

@@ -54,9 +54,12 @@ namespace TSTerrainGenerator.Core
     /// </summary>
     public sealed class SurfaceTile2x2Def
     {
+        private readonly string _displayNameRu;
+
         public string Guid { get; }
         public string AssetName { get; }
-        public string DisplayNameRu { get; }
+        public string DisplayNameEn { get; }
+        public string DisplayNameRu => Loc.Tr(DisplayNameEn, _displayNameRu);
         public BiomeId Biome { get; }
         public float Weight { get; }
         public float MinElevationNorm { get; }
@@ -67,6 +70,7 @@ namespace TSTerrainGenerator.Core
         public SurfaceTile2x2Def(
             string guid,
             string assetName,
+            string displayNameEn,
             string displayNameRu,
             BiomeId biome,
             float weight,
@@ -77,7 +81,8 @@ namespace TSTerrainGenerator.Core
         {
             Guid = guid;
             AssetName = assetName;
-            DisplayNameRu = displayNameRu;
+            DisplayNameEn = displayNameEn;
+            _displayNameRu = displayNameRu;
             Biome = biome;
             Weight = weight;
             MinElevationNorm = minElevationNorm;
@@ -89,10 +94,17 @@ namespace TSTerrainGenerator.Core
 
     public sealed class BiomeDefinition
     {
+        private readonly string _nameRu;
+        private readonly string _shortNameRu;
+        private readonly string _descriptionRu;
+
         public BiomeId Id { get; }
-        public string NameRu { get; }
-        public string ShortNameRu { get; }
-        public string DescriptionRu { get; }
+        public string NameEn { get; }
+        public string ShortNameEn { get; }
+        public string DescriptionEn { get; }
+        public string NameRu => Loc.Tr(NameEn, _nameRu);
+        public string ShortNameRu => Loc.Tr(ShortNameEn, _shortNameRu);
+        public string DescriptionRu => Loc.Tr(DescriptionEn, _descriptionRu);
         public RgbColor AccentColor { get; }
         public float IdealTemperature { get; }
         public float IdealMoisture { get; }
@@ -101,6 +113,9 @@ namespace TSTerrainGenerator.Core
 
         public BiomeDefinition(
             BiomeId id,
+            string nameEn,
+            string shortNameEn,
+            string descriptionEn,
             string nameRu,
             string shortNameRu,
             string descriptionRu,
@@ -111,9 +126,12 @@ namespace TSTerrainGenerator.Core
             IReadOnlyList<SurfaceTile2x2Def> tiles)
         {
             Id = id;
-            NameRu = nameRu;
-            ShortNameRu = shortNameRu;
-            DescriptionRu = descriptionRu;
+            NameEn = nameEn;
+            ShortNameEn = shortNameEn;
+            DescriptionEn = descriptionEn;
+            _nameRu = nameRu;
+            _shortNameRu = shortNameRu;
+            _descriptionRu = descriptionRu;
             AccentColor = accentColor;
             IdealTemperature = idealTemperature;
             IdealMoisture = idealMoisture;
@@ -135,6 +153,7 @@ namespace TSTerrainGenerator.Core
         public static readonly SurfaceTile2x2Def WaterTile2x2 = new SurfaceTile2x2Def(
             "798bcc88-cb34-49e6-8a9a-ee98c5721467",
             "tempWater2x2",
+            "Water (2x2)",
             "Вода (2x2)",
             BiomeId.Swamp,
             1.0f,
@@ -147,6 +166,7 @@ namespace TSTerrainGenerator.Core
         public static readonly SurfaceTile2x2Def ShoreSandSoft = new SurfaceTile2x2Def(
             "4bfbdf17-8c93-48b2-adf8-f2ab39135e0b",
             "Desert Ground 01",
+            "Coastal Sand (2x2)",
             "Прибрежный песок (2x2)",
             BiomeId.Desert,
             1.0f, 0.0f, 1.0f,
@@ -155,6 +175,7 @@ namespace TSTerrainGenerator.Core
         public static readonly SurfaceTile2x2Def ShoreSandDamp = new SurfaceTile2x2Def(
             "f4fbf14e-df4d-4442-9dc6-c230e83ca495",
             "Desert Ground Dry 01",
+            "Damp River Sand (2x2)",
             "Влажный речной песок (2x2)",
             BiomeId.Desert,
             1.0f, 0.0f, 1.0f,
@@ -163,6 +184,7 @@ namespace TSTerrainGenerator.Core
         public static readonly SurfaceTile2x2Def ShoreGravelPebble = new SurfaceTile2x2Def(
             "34596a94-234d-4348-8cd1-dc6e468c190f",
             "burrow_floor_2x2_01",
+            "River Gravel & Soil (2x2)",
             "Речная галька и грунт (2x2)",
             BiomeId.RockyHighlands,
             1.0f, 0.0f, 1.0f,
@@ -171,6 +193,7 @@ namespace TSTerrainGenerator.Core
         public static readonly SurfaceTile2x2Def ShoreDampEarth = new SurfaceTile2x2Def(
             "d52cfe32-67b6-4717-a2cf-e59a44822f17",
             "Tilled Earth",
+            "Shoreline Soil (2x2)",
             "Прибрежная земля (2x2)",
             BiomeId.Grassland,
             1.0f, 0.0f, 1.0f,
@@ -179,6 +202,7 @@ namespace TSTerrainGenerator.Core
         public static readonly SurfaceTile2x2Def ShoreSparseGrass = new SurfaceTile2x2Def(
             "3911d10d-142b-4f33-9fea-5d3a10c53781",
             "Grass - Sparse",
+            "Shoreline Grass (2x2)",
             "Прибрежная трава (2x2)",
             BiomeId.Grassland,
             1.0f, 0.0f, 1.0f,
@@ -187,6 +211,7 @@ namespace TSTerrainGenerator.Core
         public static readonly SurfaceTile2x2Def ShoreWetMudMoss = new SurfaceTile2x2Def(
             "126e3c30-8188-4bd0-9288-493ea00679c3",
             "Swamp floor 2x2",
+            "Wet Muddy Bank (2x2)",
             "Влажный илистый берег (2x2)",
             BiomeId.Swamp,
             1.0f, 0.0f, 1.0f,
@@ -195,6 +220,7 @@ namespace TSTerrainGenerator.Core
         public static readonly SurfaceTile2x2Def ShorePuddleEdge = new SurfaceTile2x2Def(
             "cc35e061-a0ff-49be-a512-abcf0148aec2",
             "Swamp floor 2x2 puddle",
+            "Puddled Shallows (2x2)",
             "Отмель с лужей (2x2)",
             BiomeId.Swamp,
             1.0f, 0.0f, 1.0f,
@@ -203,6 +229,7 @@ namespace TSTerrainGenerator.Core
         public static readonly SurfaceTile2x2Def ShoreMarshPuddles = new SurfaceTile2x2Def(
             "4b6a7bf2-d68d-420f-b4f5-5d548a6c98d8",
             "Swamp floor 2x2 puddles",
+            "Flooded Marsh Bank (2x2)",
             "Затопленная отмель (2x2)",
             BiomeId.Swamp,
             1.0f, 0.0f, 1.0f,
@@ -211,6 +238,7 @@ namespace TSTerrainGenerator.Core
         public static readonly SurfaceTile2x2Def ShoreRiverRock = new SurfaceTile2x2Def(
             "b83392b1-8833-43c9-a97f-2ac3df659e66",
             "Cave Floor - Rock 01",
+            "Coastal Bedrock (2x2)",
             "Береговая скала (2x2)",
             BiomeId.RockyHighlands,
             1.0f, 0.0f, 1.0f,
@@ -219,6 +247,7 @@ namespace TSTerrainGenerator.Core
         public static readonly SurfaceTile2x2Def ShoreDarkSlate = new SurfaceTile2x2Def(
             "0fc0a09b-35fa-4d8f-9397-3639f4404b8a",
             "bg_floor_2x2_01",
+            "River Slate (2x2)",
             "Речной сланец (2x2)",
             BiomeId.RockyHighlands,
             1.0f, 0.0f, 1.0f,
@@ -227,6 +256,7 @@ namespace TSTerrainGenerator.Core
         public static readonly SurfaceTile2x2Def ShoreMossyStone = new SurfaceTile2x2Def(
             "bdd9483a-3d7c-4f06-bfdd-145765045c0d",
             "Dungeon Floor 02",
+            "Mossy Shore Stone (2x2)",
             "Мшистый береговой камень (2x2)",
             BiomeId.AncientRuins,
             1.0f, 0.0f, 1.0f,
@@ -235,6 +265,7 @@ namespace TSTerrainGenerator.Core
         public static readonly SurfaceTile2x2Def ShoreVolcanicAsh = new SurfaceTile2x2Def(
             "2543019f-5c19-48d4-8c09-add6703e801e",
             "Lava floor 2x2 ashes",
+            "Ash Shore (2x2)",
             "Пепельный берег (2x2)",
             BiomeId.Volcanic,
             1.0f, 0.0f, 1.0f,
@@ -243,6 +274,7 @@ namespace TSTerrainGenerator.Core
         public static readonly SurfaceTile2x2Def ShoreAberrationStone = new SurfaceTile2x2Def(
             "83d57322-6c7f-49d6-8e5e-7ab4a63ef096",
             "Aberration Floor 2x2 (Stone)",
+            "Corrupted Shore (2x2)",
             "Искажённый берег (2x2)",
             BiomeId.Aberration,
             1.0f, 0.0f, 1.0f,
@@ -252,6 +284,7 @@ namespace TSTerrainGenerator.Core
         public static readonly SurfaceTile2x2Def RoadSlopeMasonryStone = new SurfaceTile2x2Def(
             "074f33e5-bf55-47cc-802a-11542f510e5e",
             "Castle Ruins floor stone 2x2",
+            "Stone Slope Revetment (2x2)",
             "Каменное укрепление откоса (2x2)",
             BiomeId.AncientRuins,
             1.0f, 0.0f, 1.0f,
@@ -260,6 +293,7 @@ namespace TSTerrainGenerator.Core
         public static readonly SurfaceTile2x2Def RoadSlopeAshlarStone = new SurfaceTile2x2Def(
             "6f3d2d32-f1bb-429b-b50b-2dc8d235f2d8",
             "Moorgoth Medieval Floor 01",
+            "Dressed Slope Masonry (2x2)",
             "Подпорная кладка откоса (2x2)",
             BiomeId.RockyHighlands,
             1.0f, 0.0f, 1.0f,
@@ -268,6 +302,7 @@ namespace TSTerrainGenerator.Core
         public static readonly SurfaceTile2x2Def RoadSlopeSandstone = new SurfaceTile2x2Def(
             "ed6a96ab-857f-4ea2-ae2c-490f0da92533",
             "Desert stone floor 02",
+            "Sandstone Slope Revetment (2x2)",
             "Укрепление откоса песчаником (2x2)",
             BiomeId.Desert,
             1.0f, 0.0f, 1.0f,
@@ -277,6 +312,9 @@ namespace TSTerrainGenerator.Core
         {
             new BiomeDefinition(
                 BiomeId.Grassland,
+                "Meadows & Plains",
+                "Meadows",
+                "Lush and sparse meadow grass with patches of loose earth (2x2).",
                 "Луга и Равнины",
                 "Луга",
                 "Сочная и редкая трава с проплешинами рыхлой земли (2x2).",
@@ -289,6 +327,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "01c3a210-94fb-449f-8c47-993eda3e7126",
                         "Grass - Lush",
+                        "Lush Grass (2x2)",
                         "Густая трава (2x2)",
                         BiomeId.Grassland,
                         weight: 0.56f,
@@ -298,6 +337,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "3911d10d-142b-4f33-9fea-5d3a10c53781",
                         "Grass - Sparse",
+                        "Sparse Grass (2x2)",
                         "Редкая трава (2x2)",
                         BiomeId.Grassland,
                         weight: 0.32f,
@@ -307,6 +347,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "d52cfe32-67b6-4717-a2cf-e59a44822f17",
                         "Tilled Earth",
+                        "Loose Earth (2x2)",
                         "Рыхлая земля (2x2)",
                         BiomeId.Grassland,
                         weight: 0.12f,
@@ -317,6 +358,9 @@ namespace TSTerrainGenerator.Core
 
             new BiomeDefinition(
                 BiomeId.Forest,
+                "Woodland Forest",
+                "Forest",
+                "Woodland turf, forest floor litter, damp moss, and earth clearings (2x2).",
                 "Лес",
                 "Лес",
                 "Тёмная лесная подстилка, густой травяной покров, влажный мох и земляные проталины (2x2).",
@@ -329,6 +373,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "01c3a210-94fb-449f-8c47-993eda3e7126",
                         "Grass - Lush",
+                        "Forest Turf (2x2)",
                         "Лесная трава (2x2)",
                         BiomeId.Forest,
                         weight: 0.64f,
@@ -338,6 +383,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "2a50b735-3621-4880-9e88-11a6fff656c2",
                         "Jungle floor 2x2 01",
+                        "Forest Litter (2x2)",
                         "Лесная подстилка (2x2)",
                         BiomeId.Forest,
                         weight: 0.20f,
@@ -347,6 +393,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "126e3c30-8188-4bd0-9288-493ea00679c3",
                         "Swamp floor 2x2",
+                        "Damp Mossy Soil (2x2)",
                         "Влажный мшистый грунт (2x2)",
                         BiomeId.Forest,
                         weight: 0.08f,
@@ -356,6 +403,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "d52cfe32-67b6-4717-a2cf-e59a44822f17",
                         "Tilled Earth",
+                        "Forest Soil (2x2)",
                         "Лесная земля (2x2)",
                         BiomeId.Forest,
                         weight: 0.08f,
@@ -366,6 +414,9 @@ namespace TSTerrainGenerator.Core
 
             new BiomeDefinition(
                 BiomeId.Taiga,
+                "Boreal Taiga",
+                "Taiga",
+                "Dense dark conifer forest with tall modular pines, mossy soil, needles, and northern slate (2x2).",
                 "Хвойная Тайга",
                 "Тайга",
                 "Густой тёмный хвойный бор: высокие модульные ели и сосны, тёмный мшистый грунт, хвоя и сланец (2x2).",
@@ -378,6 +429,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "126e3c30-8188-4bd0-9288-493ea00679c3",
                         "Swamp floor 2x2",
+                        "Dark Mossy Ground (2x2)",
                         "Тёмный мшистый грунт (2x2)",
                         BiomeId.Taiga,
                         weight: 0.40f,
@@ -387,6 +439,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "231d8abb-9fa5-4e49-92e1-bd38f0bcf9b5",
                         "Jungle floor 2x2 03",
+                        "Conifer Needle Bed (2x2)",
                         "Хвойная подстилка (2x2)",
                         BiomeId.Taiga,
                         weight: 0.28f,
@@ -396,6 +449,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "d52cfe32-67b6-4717-a2cf-e59a44822f17",
                         "Tilled Earth",
+                        "Dark Taiga Soil (2x2)",
                         "Тёмная таёжная почва (2x2)",
                         BiomeId.Taiga,
                         weight: 0.16f,
@@ -405,6 +459,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "0fc0a09b-35fa-4d8f-9397-3639f4404b8a",
                         "bg_floor_2x2_01",
+                        "Northern Slate (2x2)",
                         "Северный тёмный сланец (2x2)",
                         BiomeId.Taiga,
                         weight: 0.11f,
@@ -414,6 +469,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "cc35e061-a0ff-49be-a512-abcf0148aec2",
                         "Swamp floor 2x2 puddle",
+                        "Mossy Hollow (2x2)",
                         "Таёжная мшистая низина (2x2)",
                         BiomeId.Taiga,
                         weight: 0.05f,
@@ -424,6 +480,9 @@ namespace TSTerrainGenerator.Core
 
             new BiomeDefinition(
                 BiomeId.Jungle,
+                "Tropical Jungle",
+                "Jungle",
+                "Lush tropical foliage, mossy rainforest floor, and overgrown temple stone (2x2).",
                 "Джунгли и Лес",
                 "Джунгли",
                 "Густая тропическая листва, мшистая лесная подстилка и заросшие плиты (2x2).",
@@ -436,6 +495,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "2a50b735-3621-4880-9e88-11a6fff656c2",
                         "Jungle floor 2x2 01",
+                        "Jungle Foliage 1 (2x2)",
                         "Джунгли: листва 1 (2x2)",
                         BiomeId.Jungle,
                         weight: 0.36f,
@@ -445,6 +505,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "5463a50a-4b72-48f4-af5e-ebe46b60e260",
                         "Jungle floor 2x2 02",
+                        "Jungle Foliage 2 (2x2)",
                         "Джунгли: листва 2 (2x2)",
                         BiomeId.Jungle,
                         weight: 0.34f,
@@ -454,6 +515,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "231d8abb-9fa5-4e49-92e1-bd38f0bcf9b5",
                         "Jungle floor 2x2 03",
+                        "Jungle Foliage 3 (2x2)",
                         "Джунгли: листва 3 (2x2)",
                         BiomeId.Jungle,
                         weight: 0.22f,
@@ -463,6 +525,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "d6377daf-7ece-406d-80be-676bc626577c",
                         "Jungle floor 2x2 (Temple)",
+                        "Overgrown Temple Stone (2x2)",
                         "Заросший камень джунглей (2x2)",
                         BiomeId.Jungle,
                         weight: 0.08f,
@@ -473,6 +536,9 @@ namespace TSTerrainGenerator.Core
 
             new BiomeDefinition(
                 BiomeId.Desert,
+                "Desert & Dunes",
+                "Desert",
+                "Wind-swept sand dunes, parched desert earth, and weathered sandstone (2x2).",
                 "Пустыня и Барханы",
                 "Пустыня",
                 "Песчаные дюны, потрескавшаяся сухая земля и выветренный песчаник (2x2).",
@@ -485,6 +551,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "4bfbdf17-8c93-48b2-adf8-f2ab39135e0b",
                         "Desert Ground 01",
+                        "Desert Sand (2x2)",
                         "Песок пустыни (2x2)",
                         BiomeId.Desert,
                         weight: 0.48f,
@@ -494,6 +561,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "f4fbf14e-df4d-4442-9dc6-c230e83ca495",
                         "Desert Ground Dry 01",
+                        "Dry Desert Soil (2x2)",
                         "Сухая пустынная почва (2x2)",
                         BiomeId.Desert,
                         weight: 0.32f,
@@ -503,6 +571,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "9536a8fb-ab44-4b73-a430-6d17fd6316d4",
                         "Desert floor 02",
+                        "Hardpan Sandstone (2x2)",
                         "Плотный песчаник (2x2)",
                         BiomeId.Desert,
                         weight: 0.12f,
@@ -512,6 +581,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "ed6a96ab-857f-4ea2-ae2c-490f0da92533",
                         "Desert stone floor 02",
+                        "Rocky Sandstone (2x2)",
                         "Каменистый песчаник (2x2)",
                         BiomeId.Desert,
                         weight: 0.08f,
@@ -522,6 +592,9 @@ namespace TSTerrainGenerator.Core
 
             new BiomeDefinition(
                 BiomeId.Snow,
+                "Snowy Tundra",
+                "Snow",
+                "Snow-covered tundra plains and frozen rocky outcrops along high peaks (2x2).",
                 "Снежная Тундра",
                 "Снег",
                 "Заснеженные равнины и промёрзшие скальные выступы на вершинах (2x2).",
@@ -534,6 +607,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "4b31606e-f19b-4923-8aea-306826b7e13b",
                         "Snow Ground 02",
+                        "Snowpack (2x2)",
                         "Снежный покров (2x2)",
                         BiomeId.Snow,
                         weight: 0.82f,
@@ -543,6 +617,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "b83392b1-8833-43c9-a97f-2ac3df659e66",
                         "Cave Floor - Rock 01",
+                        "Frost Rock (2x2)",
                         "Морозная скала (2x2)",
                         BiomeId.Snow,
                         weight: 0.18f,
@@ -553,6 +628,9 @@ namespace TSTerrainGenerator.Core
 
             new BiomeDefinition(
                 BiomeId.Swamp,
+                "Swamp & Mire",
+                "Swamp",
+                "Sodden bog soil, mossy mud, and shallow marsh puddles in lowlands (2x2).",
                 "Болото и Топь",
                 "Болото",
                 "Вязкая трясина, мшистая грязь и болотные лужи в низинах (2x2).",
@@ -565,6 +643,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "126e3c30-8188-4bd0-9288-493ea00679c3",
                         "Swamp floor 2x2",
+                        "Swamp Soil (2x2)",
                         "Болотная почва (2x2)",
                         BiomeId.Swamp,
                         weight: 0.46f,
@@ -574,6 +653,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "cc35e061-a0ff-49be-a512-abcf0148aec2",
                         "Swamp floor 2x2 puddle",
+                        "Swamp Puddle (2x2)",
                         "Болото с лужей (2x2)",
                         BiomeId.Swamp,
                         weight: 0.30f,
@@ -583,6 +663,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "4b6a7bf2-d68d-420f-b4f5-5d548a6c98d8",
                         "Swamp floor 2x2 puddles",
+                        "Waterlogged Mire (2x2)",
                         "Топь с водой (2x2)",
                         BiomeId.Swamp,
                         weight: 0.24f,
@@ -593,6 +674,9 @@ namespace TSTerrainGenerator.Core
 
             new BiomeDefinition(
                 BiomeId.RockyHighlands,
+                "Rocky Highlands",
+                "Highlands",
+                "Craggy bedrock, mountain slate slabs, and stony highland soil (2x2).",
                 "Скалы и Нагорье",
                 "Скалы",
                 "Каменистая порода, горный сланец, подземные плиты и грунт (2x2).",
@@ -605,6 +689,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "b83392b1-8833-43c9-a97f-2ac3df659e66",
                         "Cave Floor - Rock 01",
+                        "Bedrock (2x2)",
                         "Скальная порода (2x2)",
                         BiomeId.RockyHighlands,
                         weight: 0.44f,
@@ -614,6 +699,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "0fc0a09b-35fa-4d8f-9397-3639f4404b8a",
                         "bg_floor_2x2_01",
+                        "Dark Slate 1 (2x2)",
                         "Тёмный сланец 1 (2x2)",
                         BiomeId.RockyHighlands,
                         weight: 0.24f,
@@ -623,6 +709,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "354701ef-e436-4494-812c-2efd268f057f",
                         "bg_floor_2x2_02",
+                        "Dark Slate 2 (2x2)",
                         "Тёмный сланец 2 (2x2)",
                         BiomeId.RockyHighlands,
                         weight: 0.18f,
@@ -632,6 +719,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "34596a94-234d-4348-8cd1-dc6e468c190f",
                         "burrow_floor_2x2_01",
+                        "Stony Soil (2x2)",
                         "Каменистый грунт (2x2)",
                         BiomeId.RockyHighlands,
                         weight: 0.14f,
@@ -642,6 +730,9 @@ namespace TSTerrainGenerator.Core
 
             new BiomeDefinition(
                 BiomeId.Volcanic,
+                "Volcanic & Lava",
+                "Volcanic",
+                "Volcanic ash, black basalt, and glowing molten lava fissures in low basins (2x2).",
                 "Вулкан и Лава",
                 "Вулкан",
                 "Вулканический пепел, базальт и раскалённые лавовые разломы в низинах (2x2).",
@@ -654,6 +745,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "2543019f-5c19-48d4-8c09-add6703e801e",
                         "Lava floor 2x2 ashes",
+                        "Volcanic Ash (2x2)",
                         "Вулканический пепел (2x2)",
                         BiomeId.Volcanic,
                         weight: 0.62f,
@@ -663,6 +755,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "2714a101-a137-4b40-b897-7ecd7878725d",
                         "Lava floor 2x2 hot",
+                        "Molten Lava (2x2)",
                         "Раскалённая лава (2x2)",
                         BiomeId.Volcanic,
                         weight: 0.24f,
@@ -672,6 +765,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "0fc0a09b-35fa-4d8f-9397-3639f4404b8a",
                         "bg_floor_2x2_01",
+                        "Black Basalt (2x2)",
                         "Чёрный базальт (2x2)",
                         BiomeId.Volcanic,
                         weight: 0.14f,
@@ -682,6 +776,9 @@ namespace TSTerrainGenerator.Core
 
             new BiomeDefinition(
                 BiomeId.AncientRuins,
+                "Ancient Ruins",
+                "Ruins",
+                "Weathered castle masonry, cracked flagstones, and moss-grown dungeon stone (2x2).",
                 "Древние Руины",
                 "Руины",
                 "Разрушенная каменная кладка замков, потрескавшиеся плиты и мшистый камень (2x2).",
@@ -694,6 +791,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "8c1eaebe-c5a5-44d6-86bd-154ce9dd811d",
                         "Castle Ruins Floor 01",
+                        "Ruins Stone 1 (2x2)",
                         "Камень руин 1 (2x2)",
                         BiomeId.AncientRuins,
                         weight: 0.34f,
@@ -703,6 +801,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "074f33e5-bf55-47cc-802a-11542f510e5e",
                         "Castle Ruins floor stone 2x2",
+                        "Ruins Stone 2 (2x2)",
                         "Камень руин 2 (2x2)",
                         BiomeId.AncientRuins,
                         weight: 0.30f,
@@ -712,6 +811,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "bdd9483a-3d7c-4f06-bfdd-145765045c0d",
                         "Dungeon Floor 02",
+                        "Mossy Flagstone (2x2)",
                         "Мшистая плита (2x2)",
                         BiomeId.AncientRuins,
                         weight: 0.20f,
@@ -721,6 +821,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "4c65150a-2e46-41cf-99ef-191d31d968e0",
                         "Dungeon Floor - Cracked",
+                        "Cracked Flagstone (2x2)",
                         "Треснувшая плита (2x2)",
                         BiomeId.AncientRuins,
                         weight: 0.16f,
@@ -731,6 +832,9 @@ namespace TSTerrainGenerator.Core
 
             new BiomeDefinition(
                 BiomeId.Aberration,
+                "Aberrant Lands",
+                "Aberration",
+                "Eldritch dark stone and organic Far Realm tendrils (2x2).",
                 "Искажённые Земли",
                 "Искажение",
                 "Потусторонний тёмный камень и органические щупальца Дальнего Предела (2x2).",
@@ -743,6 +847,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "83d57322-6c7f-49d6-8e5e-7ab4a63ef096",
                         "Aberration Floor 2x2 (Stone)",
+                        "Aberrant Stone (2x2)",
                         "Искажённый камень (2x2)",
                         BiomeId.Aberration,
                         weight: 0.50f,
@@ -752,6 +857,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "b21b9c79-9e15-49b5-aa04-fffe6148909d",
                         "Aberration Floor 2x2 (Tentacles A)",
+                        "Biomass A (2x2)",
                         "Искажение: биомасса А (2x2)",
                         BiomeId.Aberration,
                         weight: 0.26f,
@@ -761,6 +867,7 @@ namespace TSTerrainGenerator.Core
                     new SurfaceTile2x2Def(
                         "6841fe84-efcf-41fc-96d8-742b4e2f7c81",
                         "Aberration Floor 2x2 (Tentacles B)",
+                        "Biomass B (2x2)",
                         "Искажение: биомасса Б (2x2)",
                         BiomeId.Aberration,
                         weight: 0.24f,

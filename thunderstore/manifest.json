@@ -1,9 +1,9 @@
 {
   "name": "TSTerrainGenerator",
-  "version_number": "0.9.7",
+  "version_number": "1.0.0",
   "website_url": "https://github.com/G4ndja/TSTerrainGenerator",
-  "description": "Standalone Perlin-noise procedural terrain generator for TaleSpire up to 512x512 tiles with smooth multi-wave streaming, 3D wooden/stone bridges, sea coastlines & great lakes, 11 biomes (incl. modular Taiga pines), and brush editor.",
+  "description": "Vibecoded procedural 2x2 terrain generator for TaleSpire (up to 512x512 tiles) with 11 biomes, rivers, sea coasts, A* medieval roads, 3D bridges, and an interactive brush map editor. EN/RU UI.",
   "dependencies": [
-    "bbepis-BepInExPack-5.4.2100"
+    "bbepisTaleSpire-BepInExPack-5.4.22"
   ]
 }

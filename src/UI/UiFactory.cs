@@ -104,7 +104,7 @@ namespace TSTerrainGenerator.UI
             bool expandWidth = false,
             bool expandHeight = false)
         {
-            var h = go.AddComponent<HorizontalLayoutGroup>();
+            var h = go.GetComponent<HorizontalLayoutGroup>() ?? go.AddComponent<HorizontalLayoutGroup>();
             h.spacing = spacing;
             h.padding = padding ?? new RectOffset(0, 0, 0, 0);
             h.childAlignment = alignment;
@@ -123,7 +123,7 @@ namespace TSTerrainGenerator.UI
             bool expandWidth = true,
             bool expandHeight = false)
         {
-            var v = go.AddComponent<VerticalLayoutGroup>();
+            var v = go.GetComponent<VerticalLayoutGroup>() ?? go.AddComponent<VerticalLayoutGroup>();
             v.spacing = spacing;
             v.padding = padding ?? new RectOffset(0, 0, 0, 0);
             v.childAlignment = alignment;

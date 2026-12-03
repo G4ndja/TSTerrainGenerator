@@ -29,10 +29,12 @@ namespace TSTerrainGenerator.UI
         private Action<PreviewRenderMode> _onPreviewModeChanged;
         private Action _onGenerateOnBoardRequested;
         private Action _onSettingsMutated;
+        private Action _onToggleLanguage;
 
         private TerrainGenerationResult _currentResult;
         private Texture2D _sharedTexture;
         private Texture2D _ownedPreviewTexture;
+        private ScrollRect _paletteScroll;
 
         private bool _uiBuilt;
         private bool _suppressCallbacks;
@@ -124,7 +126,8 @@ namespace TSTerrainGenerator.UI
             Action onPaintOverlayMutated,
             Action<PreviewRenderMode> onPreviewModeChanged = null,
             Action onGenerateOnBoardRequested = null,
-            Action onSettingsMutated = null)
+            Action onSettingsMutated = null,
+            Action onToggleLanguage = null)
         {
             _settings = settings ?? new TerrainGenSettings();
             _paintOverlay = paintOverlay ?? new TerrainPaintOverlay(_settings.GridWidth2x2, _settings.GridDepth2x2);
@@ -134,11 +137,69 @@ namespace TSTerrainGenerator.UI
             _onPreviewModeChanged = onPreviewModeChanged;
             _onGenerateOnBoardRequested = onGenerateOnBoardRequested;
             _onSettingsMutated = onSettingsMutated;
+            _onToggleLanguage = onToggleLanguage;
 
             if (!_uiBuilt)
                 BuildUi();
 
             SyncAllControls();
+        }
+
+        public void RebuildForLanguageChange()
+        {
+            if (!_uiBuilt)
+                return;
+
+            var rootRt = GetComponent<RectTransform>();
+            if (rootRt == null)
+                return;
+
+            float savedZoom = _mapCanvas != null ? _mapCanvas.Zoom : 1.0f;
+            Vector2 savedPan = _mapCanvas != null ? _mapCanvas.PanOffset : Vector2.zero;
+            float savedScroll = _paletteScroll != null ? _paletteScroll.verticalNormalizedPosition : 1.0f;
+
+            if (_mapCanvas != null)
+            {
+                _mapCanvas.OnStrokeBegin -= HandleStrokeBegin;
+                _mapCanvas.OnStrokeSegment -= HandleStrokeSegment;
+                _mapCanvas.OnStrokeEnd -= HandleStrokeEnd;
+                _mapCanvas.OnHoverCellChanged -= HandleHoverCellChanged;
+                _mapCanvas.OnZoomChanged -= HandleZoomChanged;
+                _mapCanvas = null;
+            }
+
+            _toolButtons.Clear();
+            _toolAccentStrips.Clear();
+            _roadTypeButtons.Clear();
+            _roadMaterialButtons.Clear();
+            _waterTypeButtons.Clear();
+            _biomeSwatchButtons.Clear();
+            _propCategoryButtons.Clear();
+
+            for (int i = rootRt.childCount - 1; i >= 0; i--)
+            {
+                var child = rootRt.GetChild(i);
+                child.SetParent(null, false);
+                Destroy(child.gameObject);
+            }
+
+            BuildUi();
+
+            if (_currentResult != null && _mapCanvas != null)
+            {
+                Texture2D displayTex = _sharedTexture ?? RenderOwnedPreviewTexture(_currentResult, _previewMode);
+                _mapCanvas.SetTexture(displayTex, _currentResult.Width2x2, _currentResult.Depth2x2);
+                _mapCanvas.RestoreViewState(savedZoom, savedPan);
+            }
+
+            SyncAllControls();
+            SyncSettingsUI();
+            UpdateCursorInfoBar(-1, -1, false);
+            UpdateBoardStatusIfIdle();
+
+            LayoutRebuilder.ForceRebuildLayoutImmediate(rootRt);
+            if (_paletteScroll != null)
+                _paletteScroll.verticalNormalizedPosition = savedScroll;
         }
 
         /// <summary>
@@ -363,16 +424,16 @@ namespace TSTerrainGenerator.UI
 
             var titleLbl = UiFactory.CreateLabel(
                 barRt,
-                "КАРТА-РЕДАКТОР ЛАНДШАФТА — УВЕЛИЧЕНИЕ И КИСТИ",
+                Loc.Tr("TERRAIN MAP EDITOR — ZOOM & BRUSHES", "КАРТА-РЕДАКТОР ЛАНДШАФТА — УВЕЛИЧЕНИЕ И КИСТИ"),
                 11.5f,
                 UiTheme.TextPrimary,
                 true,
                 TextAlignmentOptions.MidlineLeft,
                 false,
                 "EditorWindowTitle");
-            UiFactory.SetLayout(titleLbl.gameObject, minWidth: 90f, flexibleWidth: 1f, minHeight: 24f, preferredHeight: 24f, flexibleHeight: 0f);
+            UiFactory.SetLayout(titleLbl.gameObject, minWidth: 80f, flexibleWidth: 1f, minHeight: 24f, preferredHeight: 24f, flexibleHeight: 0f);
 
-            // Zoom controls: −  100%  +  Сброс вида
+            // Zoom controls: −  100%  +  Reset View
             var zoomOutBtn = UiFactory.CreateButton(
                 barRt,
                 "−",
@@ -410,7 +471,7 @@ namespace TSTerrainGenerator.UI
 
             var resetViewBtn = UiFactory.CreateButton(
                 barRt,
-                "Сброс вида",
+                Loc.Tr("Reset View", "Сброс вида"),
                 UiTheme.BtnSubtle,
                 UiTheme.TextSecondary,
                 9.5f,
@@ -422,10 +483,10 @@ namespace TSTerrainGenerator.UI
 
             CreateToolbarSeparator(barRt);
 
-            // Preview Mode pills: Рельеф + Биомы | Высоты | Биомы | [✓] Детали
+            // Preview Mode pills: Relief + Biomes | Height | Biomes | [✓] Props
             _prevModeReliefBtn = UiFactory.CreateButton(
                 barRt,
-                "Рельеф + Биомы",
+                Loc.Tr("Relief + Biomes", "Рельеф + Биомы"),
                 UiTheme.BtnActiveTab,
                 UiTheme.Gold,
                 9.5f,
@@ -437,7 +498,7 @@ namespace TSTerrainGenerator.UI
 
             _prevModeHeightBtn = UiFactory.CreateButton(
                 barRt,
-                "Высоты",
+                Loc.Tr("Height", "Высоты"),
                 UiTheme.BtnSubtle,
                 UiTheme.TextSecondary,
                 9.5f,
@@ -449,7 +510,7 @@ namespace TSTerrainGenerator.UI
 
             _prevModeBiomeBtn = UiFactory.CreateButton(
                 barRt,
-                "Биомы",
+                Loc.Tr("Biomes", "Биомы"),
                 UiTheme.BtnSubtle,
                 UiTheme.TextSecondary,
                 9.5f,
@@ -457,11 +518,11 @@ namespace TSTerrainGenerator.UI
                 false,
                 TextAlignmentOptions.Center,
                 "ModeBiomeBtn");
-            UiFactory.FixSize(_prevModeBiomeBtn.GameObject, 46f, 24f);
+            UiFactory.FixSize(_prevModeBiomeBtn.GameObject, 48f, 24f);
 
             _showPropsPreviewBtn = UiFactory.CreateButton(
                 barRt,
-                "[✓] Детали",
+                Loc.Tr("[✓] Props", "[✓] Детали"),
                 UiTheme.BtnActiveTab,
                 UiTheme.Gold,
                 9.5f,
@@ -475,7 +536,7 @@ namespace TSTerrainGenerator.UI
                 true,
                 TextAlignmentOptions.Center,
                 "TogglePropsPreviewBtn");
-            UiFactory.FixSize(_showPropsPreviewBtn.GameObject, 74f, 24f);
+            UiFactory.FixSize(_showPropsPreviewBtn.GameObject, 72f, 24f);
 
             CreateToolbarSeparator(barRt);
 
@@ -504,6 +565,24 @@ namespace TSTerrainGenerator.UI
                 "PaintRedoBtn");
             UiFactory.FixSize(_redoBtn.GameObject, 24f, 24f);
 
+            CreateToolbarSeparator(barRt);
+
+            string langBtnText = Loc.IsEn
+                ? "🌐 <b><color=#F0C362>EN</color></b> <color=#8A95AA>| RU</color>"
+                : "🌐 <color=#8A95AA>EN |</color> <b><color=#F0C362>RU</color></b>";
+            var langSwitchBtn = UiFactory.CreateButton(
+                barRt,
+                langBtnText,
+                UiTheme.BtnActiveTab,
+                UiTheme.TextPrimary,
+                10f,
+                HandleLanguageToggleClicked,
+                false,
+                TextAlignmentOptions.Center,
+                "EditorLangSwitchBtn");
+            UiFactory.AddBorder(langSwitchBtn.GameObject, UiTheme.BorderGold, 1f);
+            UiFactory.FixSize(langSwitchBtn.GameObject, 70f, 24f);
+
             // Close button
             var closeBtn = UiFactory.CreateButton(
                 barRt,
@@ -516,6 +595,21 @@ namespace TSTerrainGenerator.UI
                 TextAlignmentOptions.Center,
                 "EditorCloseBtn");
             UiFactory.FixSize(closeBtn.GameObject, 26f, 24f);
+        }
+
+        private void HandleLanguageToggleClicked()
+        {
+            if (_onToggleLanguage != null)
+            {
+                _onToggleLanguage.Invoke();
+            }
+            else
+            {
+                Loc.Current = Loc.IsEn ? UiLanguage.Russian : UiLanguage.English;
+                if (_settings != null)
+                    _settings.Language = Loc.Current;
+                RebuildForLanguageChange();
+            }
         }
 
         private static void CreateToolbarSeparator(Transform parent)
@@ -549,6 +643,7 @@ namespace TSTerrainGenerator.UI
             UiFactory.SetLayout(scrollHost.gameObject, flexibleWidth: 1f, flexibleHeight: 1f, minHeight: 140f);
 
             var scroll = UiFactory.CreateVerticalScrollView(scrollHost, out var contentRt, "ToolPaletteScroll");
+            _paletteScroll = scroll;
             UiFactory.Stretch(scroll.GetComponent<RectTransform>(), 0f, 0f, 0f, 0f);
 
             BuildToolsCard(contentRt);
@@ -566,41 +661,41 @@ namespace TSTerrainGenerator.UI
         private void BuildToolsCard(RectTransform parent)
         {
             var toolsCard = UiFactory.CreateCard(parent, UiTheme.CardBg, 3f, new RectOffset(6, 6, 5, 5), "ToolsCard");
-            var toolsTitle = UiFactory.CreateLabel(toolsCard, "ИНСТРУМЕНТ КИСТИ", 10.5f, UiTheme.Gold, true);
+            var toolsTitle = UiFactory.CreateLabel(toolsCard, Loc.Tr("BRUSH TOOL", "ИНСТРУМЕНТ КИСТИ"), 10.5f, UiTheme.Gold, true);
             UiFactory.FixHeight(toolsTitle.gameObject, 15f);
 
             // Full-width Navigation tool
-            AddToolToggleButton(toolsCard, PaintToolMode.None, "👁 Просмотр / Навигация", fullWidth: true);
+            AddToolToggleButton(toolsCard, PaintToolMode.None, Loc.Tr("👁 Inspect / Pan", "👁 Просмотр / Навигация"), fullWidth: true);
 
             // Compact 2-column pairs for all 12 painting/sculpting tools
             AddToolPairRow(toolsCard,
-                PaintToolMode.HeightRaise, "⬆ Поднять",
-                PaintToolMode.HeightLower, "⬇ Опустить",
+                PaintToolMode.HeightRaise, Loc.Tr("⬆ Raise", "⬆ Поднять"),
+                PaintToolMode.HeightLower, Loc.Tr("⬇ Lower", "⬇ Опустить"),
                 "ToolRow_Height1");
 
             AddToolPairRow(toolsCard,
-                PaintToolMode.HeightFlatten, "═ Выровнять",
-                PaintToolMode.HeightSmooth, "〰 Сгладить",
+                PaintToolMode.HeightFlatten, Loc.Tr("═ Flatten", "═ Выровнять"),
+                PaintToolMode.HeightSmooth, Loc.Tr("〰 Smooth", "〰 Сгладить"),
                 "ToolRow_Height2");
 
             AddToolPairRow(toolsCard,
-                PaintToolMode.BiomePaint, "🌿 Кисть биома",
-                PaintToolMode.BiomeErase, "🧹 Стереть биом",
+                PaintToolMode.BiomePaint, Loc.Tr("🌿 Paint Biome", "🌿 Кисть биома"),
+                PaintToolMode.BiomeErase, Loc.Tr("🧹 Erase Biome", "🧹 Стереть биом"),
                 "ToolRow_Biome");
 
             AddToolPairRow(toolsCard,
-                PaintToolMode.WaterPaint, "🌊 Нарисовать воду",
-                PaintToolMode.WaterErase, "✖ Стереть воду",
+                PaintToolMode.WaterPaint, Loc.Tr("🌊 Paint Water", "🌊 Нарисовать воду"),
+                PaintToolMode.WaterErase, Loc.Tr("✖ Erase Water", "✖ Стереть воду"),
                 "ToolRow_Water");
 
             AddToolPairRow(toolsCard,
-                PaintToolMode.RoadPaint, "🛣 Нарисовать дорогу",
-                PaintToolMode.RoadErase, "✖ Стереть дорогу",
+                PaintToolMode.RoadPaint, Loc.Tr("🛣 Paint Road", "🛣 Нарисовать дорогу"),
+                PaintToolMode.RoadErase, Loc.Tr("✖ Erase Road", "✖ Стереть дорогу"),
                 "ToolRow_Road");
 
             AddToolPairRow(toolsCard,
-                PaintToolMode.PropPaint, "🌲 Кисть деталей",
-                PaintToolMode.PropErase, "✖ Стереть детали",
+                PaintToolMode.PropPaint, Loc.Tr("🌲 Paint Props", "🌲 Кисть деталей"),
+                PaintToolMode.PropErase, Loc.Tr("✖ Erase Props", "✖ Стереть детали"),
                 "ToolRow_Props");
         }
 
@@ -658,18 +753,18 @@ namespace TSTerrainGenerator.UI
             var card = UiFactory.CreateCard(parent, UiTheme.CardBg, 4f, new RectOffset(6, 6, 5, 5), "RoadStyleSubPanel");
             _roadStyleCard = card.gameObject;
 
-            var typeTitle = UiFactory.CreateLabel(card, "ТИП ДОРОГИ (ПРЕСЕТЫ)", 10.5f, UiTheme.Gold, true);
+            var typeTitle = UiFactory.CreateLabel(card, Loc.Tr("ROAD TYPE (PRESETS)", "ТИП ДОРОГИ (ПРЕСЕТЫ)"), 10.5f, UiTheme.Gold, true);
             UiFactory.FixHeight(typeTitle.gameObject, 14f);
 
             var typeRow1 = UiFactory.CreateRect("RoadTypeRow1", card);
             UiFactory.AddHorizontalLayout(typeRow1.gameObject, 3f, null, TextAnchor.MiddleLeft, true, false);
             UiFactory.FixHeight(typeRow1.gameObject, 22f);
 
-            AddRoadTypeButton(typeRow1, RoadType.Trail, "Тропинка", fullWidth: false);
-            AddRoadTypeButton(typeRow1, RoadType.CountryRoad, "Просёлочная", fullWidth: false);
-            AddRoadTypeButton(card, RoadType.IntercityHighway, "Межгородской тракт", fullWidth: true);
+            AddRoadTypeButton(typeRow1, RoadType.Trail, Loc.Tr("Trail", "Тропинка"), fullWidth: false);
+            AddRoadTypeButton(typeRow1, RoadType.CountryRoad, Loc.Tr("Country Road", "Просёлочная"), fullWidth: false);
+            AddRoadTypeButton(card, RoadType.IntercityHighway, Loc.Tr("King's Highway", "Межгородской тракт"), fullWidth: true);
 
-            var matTitle = UiFactory.CreateLabel(card, "СРЕДНЕВЕКОВЫЙ МАТЕРИАЛ (2×2)", 10.5f, UiTheme.Gold, true);
+            var matTitle = UiFactory.CreateLabel(card, Loc.Tr("MEDIEVAL MATERIAL (2×2)", "СРЕДНЕВЕКОВЫЙ МАТЕРИАЛ (2×2)"), 10.5f, UiTheme.Gold, true);
             UiFactory.FixHeight(matTitle.gameObject, 14f);
 
             var allMaterials = RoadCatalog.AllMaterials;
@@ -760,20 +855,22 @@ namespace TSTerrainGenerator.UI
             var card = UiFactory.CreateCard(parent, UiTheme.CardBg, 4f, new RectOffset(6, 6, 5, 5), "WaterTypeSubPanel");
             _waterTypeCard = card.gameObject;
 
-            var title = UiFactory.CreateLabel(card, "ТИП ВОДОЁМА", 10.5f, UiTheme.Gold, true);
+            var title = UiFactory.CreateLabel(card, Loc.Tr("WATER BODY TYPE", "ТИП ВОДОЁМА"), 10.5f, UiTheme.Gold, true);
             UiFactory.FixHeight(title.gameObject, 14f);
 
             var row = UiFactory.CreateRect("WaterTypeRow", card);
             UiFactory.AddHorizontalLayout(row.gameObject, 3f, null, TextAnchor.MiddleLeft, true, false);
             UiFactory.FixHeight(row.gameObject, 22f);
 
-            AddWaterTypeButton(row, WaterBrushType.Stream, "Ручей", 1.5f);
-            AddWaterTypeButton(row, WaterBrushType.River, "Река", 3.0f);
-            AddWaterTypeButton(row, WaterBrushType.Lake, "Озеро", 6.0f);
+            AddWaterTypeButton(row, WaterBrushType.Stream, Loc.Tr("Stream", "Ручей"), 1.5f);
+            AddWaterTypeButton(row, WaterBrushType.River, Loc.Tr("River", "Река"), 3.0f);
+            AddWaterTypeButton(row, WaterBrushType.Lake, Loc.Tr("Lake", "Озеро"), 6.0f);
 
             var hintLbl = UiFactory.CreateLabel(
                 card,
-                "Ручей и Река: прорезают долину с пологими берегами • Озеро: ровная котловина + кувшинки",
+                Loc.Tr(
+                    "Stream & River: carve a valley with sloped banks • Lake: level basin + lily pads",
+                    "Ручей и Река: прорезают долину с пологими берегами • Озеро: ровная котловина + кувшинки"),
                 9.5f,
                 UiTheme.TextSecondary,
                 false,
@@ -784,7 +881,7 @@ namespace TSTerrainGenerator.UI
 
             _editorShoreBlendSlider = UiFactory.CreateLabeledSlider(
                 card,
-                "Ширина берега / пляжа",
+                Loc.Tr("Bank / Beach Width", "Ширина берега / пляжа"),
                 1f,
                 14f,
                 _settings != null ? _settings.ShoreBlendCells : 5f,
@@ -792,7 +889,7 @@ namespace TSTerrainGenerator.UI
                 v =>
                 {
                     int c = Mathf.RoundToInt(v);
-                    return $"{c} яч. ({c * 2} ед.)";
+                    return Loc.Tr($"{c} cells ({c * 2} u.)", $"{c} яч. ({c * 2} ед.)");
                 },
                 v =>
                 {
@@ -805,7 +902,7 @@ namespace TSTerrainGenerator.UI
 
             _editorShoreTilesToggleBtn = UiFactory.CreateButton(
                 card,
-                "[✓] Песок / галька у воды",
+                Loc.Tr("[✓] Sand / gravel along water", "[✓] Песок / галька у воды"),
                 UiTheme.BtnActiveTab,
                 UiTheme.Gold,
                 9.5f,
@@ -862,7 +959,12 @@ namespace TSTerrainGenerator.UI
         {
             var biomeCard = UiFactory.CreateCard(parent, UiTheme.CardBg, 4f, new RectOffset(6, 6, 5, 5), "BiomeSwatchCard");
             _biomePickerCard = biomeCard.gameObject;
-            var biomeTitle = UiFactory.CreateLabel(biomeCard, $"БИОМ КИСТИ ({BiomeCatalog.AllBiomes.Count})", 10.5f, UiTheme.Gold, true);
+            var biomeTitle = UiFactory.CreateLabel(
+                biomeCard,
+                Loc.Tr($"BRUSH BIOME ({BiomeCatalog.AllBiomes.Count})", $"БИОМ КИСТИ ({BiomeCatalog.AllBiomes.Count})"),
+                10.5f,
+                UiTheme.Gold,
+                true);
             UiFactory.FixHeight(biomeTitle.gameObject, 14f);
 
             BuildCompactBiomeSwatchGrid(biomeCard);
@@ -940,26 +1042,26 @@ namespace TSTerrainGenerator.UI
             var card = UiFactory.CreateCard(parent, UiTheme.CardBg, 4f, new RectOffset(6, 6, 5, 5), "PropPickerSubPanel");
             _propPickerCard = card.gameObject;
 
-            var title = UiFactory.CreateLabel(card, "ТИП ДЕТАЛЕЙ", 10.5f, UiTheme.Gold, true);
+            var title = UiFactory.CreateLabel(card, Loc.Tr("DETAIL CATEGORY", "ТИП ДЕТАЛЕЙ"), 10.5f, UiTheme.Gold, true);
             UiFactory.FixHeight(title.gameObject, 14f);
 
-            AddPropCategoryButton(card, PropCategory.AllBiome, "Все (биом)", fullWidth: true);
+            AddPropCategoryButton(card, PropCategory.AllBiome, Loc.Tr("All (Biome Auto)", "Все (биом)"), fullWidth: true);
 
             var row1 = UiFactory.CreateRect("PropCatRow1", card);
             UiFactory.AddHorizontalLayout(row1.gameObject, 3f, null, TextAnchor.MiddleLeft, true, false);
             UiFactory.FixHeight(row1.gameObject, 22f);
-            AddPropCategoryButton(row1, PropCategory.Trees, "Деревья", fullWidth: false);
-            AddPropCategoryButton(row1, PropCategory.Grass, "Трава / Флора", fullWidth: false);
+            AddPropCategoryButton(row1, PropCategory.Trees, Loc.Tr("Trees", "Деревья"), fullWidth: false);
+            AddPropCategoryButton(row1, PropCategory.Grass, Loc.Tr("Grass / Flora", "Трава / Флора"), fullWidth: false);
 
             var row2 = UiFactory.CreateRect("PropCatRow2", card);
             UiFactory.AddHorizontalLayout(row2.gameObject, 3f, null, TextAnchor.MiddleLeft, true, false);
             UiFactory.FixHeight(row2.gameObject, 22f);
-            AddPropCategoryButton(row2, PropCategory.Rocks, "Камни", fullWidth: false);
-            AddPropCategoryButton(row2, PropCategory.Debris, "Мусор / Декор", fullWidth: false);
+            AddPropCategoryButton(row2, PropCategory.Rocks, Loc.Tr("Rocks", "Камни"), fullWidth: false);
+            AddPropCategoryButton(row2, PropCategory.Debris, Loc.Tr("Logs / Debris", "Мусор / Декор"), fullWidth: false);
 
             _propLimitReadoutLabel = UiFactory.CreateLabel(
                 card,
-                "Лимит: ≤3 об./тайл",
+                Loc.Tr("Cap: ≤3 obj./tile", "Лимит: ≤3 об./тайл"),
                 9.5f,
                 UiTheme.Emerald,
                 false,
@@ -1009,12 +1111,12 @@ namespace TSTerrainGenerator.UI
         private void BuildBrushParamsCard(RectTransform parent)
         {
             var paramsCard = UiFactory.CreateCard(parent, UiTheme.CardBg, 4f, new RectOffset(6, 6, 5, 5), "BrushParamsCard");
-            var paramsTitle = UiFactory.CreateLabel(paramsCard, "ПАРАМЕТРЫ КИСТИ", 10.5f, UiTheme.Gold, true);
+            var paramsTitle = UiFactory.CreateLabel(paramsCard, Loc.Tr("BRUSH PARAMETERS", "ПАРАМЕТРЫ КИСТИ"), 10.5f, UiTheme.Gold, true);
             UiFactory.FixHeight(paramsTitle.gameObject, 15f);
 
             _radiusSlider = UiFactory.CreateLabeledSlider(
                 paramsCard,
-                "Радиус кисти",
+                Loc.Tr("Brush Radius", "Радиус кисти"),
                 1.0f,
                 16.0f,
                 _brushRadiusCells,
@@ -1031,7 +1133,7 @@ namespace TSTerrainGenerator.UI
 
             _strengthSlider = UiFactory.CreateLabeledSlider(
                 paramsCard,
-                "Сила / Мягкость",
+                Loc.Tr("Strength / Falloff", "Сила / Мягкость"),
                 0.10f,
                 1.00f,
                 _brushStrength01,
@@ -1052,7 +1154,7 @@ namespace TSTerrainGenerator.UI
 
             _flattenTargetSlider = UiFactory.CreateLabeledSlider(
                 flattenGroup,
-                "Целевая высота",
+                Loc.Tr("Target Height", "Целевая высота"),
                 0f,
                 1f,
                 _flattenTargetNorm01,
@@ -1068,7 +1170,7 @@ namespace TSTerrainGenerator.UI
 
             _flattenAutoPickBtn = UiFactory.CreateButton(
                 flattenGroup,
-                "[✓] Брать высоту по клику",
+                Loc.Tr("[✓] Sample height on click", "[✓] Брать высоту по клику"),
                 UiTheme.BtnActiveTab,
                 UiTheme.Gold,
                 10f,
@@ -1084,7 +1186,7 @@ namespace TSTerrainGenerator.UI
 
             var hotkeyHint = UiFactory.CreateLabel(
                 paramsCard,
-                "Клавиши: [ / ] радиус • Ctrl+Z / Y",
+                Loc.Tr("Keys: [ / ] radius • Ctrl+Z / Y", "Клавиши: [ / ] радиус • Ctrl+Z / Y"),
                 9.5f,
                 UiTheme.TextMuted,
                 false,
@@ -1097,12 +1199,12 @@ namespace TSTerrainGenerator.UI
         private void BuildClearLayersCard(RectTransform parent)
         {
             var clearCard = UiFactory.CreateCard(parent, UiTheme.CardBg, 3f, new RectOffset(6, 6, 5, 5), "ClearLayersCard");
-            var clearTitle = UiFactory.CreateLabel(clearCard, "СБРОС РУЧНЫХ СЛОЁВ", 10.5f, UiTheme.Gold, true);
+            var clearTitle = UiFactory.CreateLabel(clearCard, Loc.Tr("CLEAR PAINTED LAYERS", "СБРОС РУЧНЫХ СЛОЁВ"), 10.5f, UiTheme.Gold, true);
             UiFactory.FixHeight(clearTitle.gameObject, 15f);
 
             _editsSummaryLabel = UiFactory.CreateLabel(
                 clearCard,
-                "Ручных правок нет",
+                Loc.Tr("No manual edits", "Ручных правок нет"),
                 9.5f,
                 UiTheme.TextMuted,
                 false,
@@ -1115,22 +1217,22 @@ namespace TSTerrainGenerator.UI
             UiFactory.AddHorizontalLayout(clearRow1.gameObject, 3f, null, TextAnchor.MiddleLeft, true, false);
             UiFactory.FixHeight(clearRow1.gameObject, 22f);
 
-            _clearHeightsBtn = CreateClearLayerBtn(clearRow1, "Высоты", HandleClearHeightsClicked, false, "ClearHeightsBtn");
-            _clearBiomesBtn = CreateClearLayerBtn(clearRow1, "Биомы", HandleClearBiomesClicked, false, "ClearBiomesBtn");
+            _clearHeightsBtn = CreateClearLayerBtn(clearRow1, Loc.Tr("Heights", "Высоты"), HandleClearHeightsClicked, false, "ClearHeightsBtn");
+            _clearBiomesBtn = CreateClearLayerBtn(clearRow1, Loc.Tr("Biomes", "Биомы"), HandleClearBiomesClicked, false, "ClearBiomesBtn");
 
             var clearRow2 = UiFactory.CreateRect("ClearRow2", clearCard);
             UiFactory.AddHorizontalLayout(clearRow2.gameObject, 3f, null, TextAnchor.MiddleLeft, true, false);
             UiFactory.FixHeight(clearRow2.gameObject, 22f);
 
-            _clearWaterBtn = CreateClearLayerBtn(clearRow2, "Вода", HandleClearWaterClicked, false, "ClearWaterBtn");
-            _clearRoadsBtn = CreateClearLayerBtn(clearRow2, "Дороги", HandleClearRoadsClicked, false, "ClearRoadsBtn");
+            _clearWaterBtn = CreateClearLayerBtn(clearRow2, Loc.Tr("Water", "Вода"), HandleClearWaterClicked, false, "ClearWaterBtn");
+            _clearRoadsBtn = CreateClearLayerBtn(clearRow2, Loc.Tr("Roads", "Дороги"), HandleClearRoadsClicked, false, "ClearRoadsBtn");
 
             var clearRow3 = UiFactory.CreateRect("ClearRow3", clearCard);
             UiFactory.AddHorizontalLayout(clearRow3.gameObject, 3f, null, TextAnchor.MiddleLeft, true, false);
             UiFactory.FixHeight(clearRow3.gameObject, 22f);
 
-            _clearPropsBtn = CreateClearLayerBtn(clearRow3, "Детали", HandleClearPropsClicked, false, "ClearPropsBtn");
-            _clearAllBtn = CreateClearLayerBtn(clearRow3, "Сбросить всё", HandleClearAllClicked, true, "ClearAllBtn", UiTheme.BtnDanger);
+            _clearPropsBtn = CreateClearLayerBtn(clearRow3, Loc.Tr("Props", "Детали"), HandleClearPropsClicked, false, "ClearPropsBtn");
+            _clearAllBtn = CreateClearLayerBtn(clearRow3, Loc.Tr("Clear All", "Сбросить всё"), HandleClearAllClicked, true, "ClearAllBtn", UiTheme.BtnDanger);
         }
 
         private static StyledButton CreateClearLayerBtn(
@@ -1160,12 +1262,12 @@ namespace TSTerrainGenerator.UI
             var buildCard = UiFactory.CreateCard(parent, UiTheme.CardBg, 3f, new RectOffset(6, 6, 5, 5), "QuickBuildCard");
             UiFactory.SetLayout(buildCard.gameObject, flexibleWidth: 1f, flexibleHeight: 0f);
 
-            var buildTitle = UiFactory.CreateLabel(buildCard, "БЫСТРАЯ ПОСТРОЙКА", 10.5f, UiTheme.Gold, true);
+            var buildTitle = UiFactory.CreateLabel(buildCard, Loc.Tr("QUICK BUILD", "БЫСТРАЯ ПОСТРОЙКА"), 10.5f, UiTheme.Gold, true);
             UiFactory.FixHeight(buildTitle.gameObject, 14f);
 
             _generateOnBoardBtn = UiFactory.CreateButton(
                 buildCard,
-                "⚡ СГЕНЕРИРОВАТЬ НА СТОЛ",
+                Loc.Tr("⚡ GENERATE ON BOARD", "⚡ СГЕНЕРИРОВАТЬ НА СТОЛ"),
                 UiTheme.BtnPrimaryGreen,
                 UiTheme.TextPrimary,
                 11f,
@@ -1178,7 +1280,7 @@ namespace TSTerrainGenerator.UI
 
             _buildStatusLabel = UiFactory.CreateLabel(
                 buildCard,
-                "Готово к редактированию.",
+                Loc.Tr("Ready to edit.", "Готово к редактированию."),
                 9.5f,
                 UiTheme.TextSecondary,
                 false,
@@ -1192,7 +1294,7 @@ namespace TSTerrainGenerator.UI
             UiFactory.FixHeight(_buildStatusLabel.gameObject, 36f);
         }
 
-        private static void CreateCardinalCompassBadge(RectTransform frame, string text, Vector2 anchor, Vector2 offset)
+        private static void CreateCardinalCompassBadge(RectTransform frame, string text, bool isNorth, Vector2 anchor, Vector2 offset)
         {
             var rt = UiFactory.CreateRect($"CompassBadge_{text}", frame);
             rt.anchorMin = anchor;
@@ -1202,7 +1304,7 @@ namespace TSTerrainGenerator.UI
             rt.sizeDelta = new Vector2(18f, 15f);
             UiFactory.AddBackground(rt.gameObject, new Color(0.05f, 0.07f, 0.11f, 0.80f), false);
             UiFactory.AddBorder(rt.gameObject, UiTheme.BorderSubtle, 1f);
-            var lbl = UiFactory.CreateLabel(rt, text, 9f, text == "С" ? UiTheme.Gold : UiTheme.TextSecondary, true, TextAlignmentOptions.Center, false);
+            var lbl = UiFactory.CreateLabel(rt, text, 9f, isNorth ? UiTheme.Gold : UiTheme.TextSecondary, true, TextAlignmentOptions.Center, false);
             UiFactory.Stretch(lbl.rectTransform);
         }
 
@@ -1222,10 +1324,10 @@ namespace TSTerrainGenerator.UI
             _mapCanvas = canvasRt.gameObject.AddComponent<InteractiveMapCanvas>();
             _mapCanvas.EnsureInitialized();
 
-            CreateCardinalCompassBadge(canvasFrame, "С", new Vector2(0.5f, 1f), new Vector2(0f, -4f));
-            CreateCardinalCompassBadge(canvasFrame, "Ю", new Vector2(0.5f, 0f), new Vector2(0f, 4f));
-            CreateCardinalCompassBadge(canvasFrame, "З", new Vector2(0f, 0.5f), new Vector2(4f, 0f));
-            CreateCardinalCompassBadge(canvasFrame, "В", new Vector2(1f, 0.5f), new Vector2(-4f, 0f));
+            CreateCardinalCompassBadge(canvasFrame, Loc.Tr("N", "С"), true, new Vector2(0.5f, 1f), new Vector2(0f, -4f));
+            CreateCardinalCompassBadge(canvasFrame, Loc.Tr("S", "Ю"), false, new Vector2(0.5f, 0f), new Vector2(0f, 4f));
+            CreateCardinalCompassBadge(canvasFrame, Loc.Tr("W", "З"), false, new Vector2(0f, 0.5f), new Vector2(4f, 0f));
+            CreateCardinalCompassBadge(canvasFrame, Loc.Tr("E", "В"), false, new Vector2(1f, 0.5f), new Vector2(-4f, 0f));
 
             _mapCanvas.OnStrokeBegin += HandleStrokeBegin;
             _mapCanvas.OnStrokeSegment += HandleStrokeSegment;
@@ -1242,7 +1344,7 @@ namespace TSTerrainGenerator.UI
 
             _cursorInfoLabel = UiFactory.CreateLabel(
                 infoBar,
-                "Наведите курсор на карту для просмотра параметров ячейки.",
+                Loc.Tr("Hover over the map to inspect cell details.", "Наведите курсор на карту для просмотра параметров ячейки."),
                 10f,
                 UiTheme.TextPrimary,
                 false,
@@ -1253,7 +1355,7 @@ namespace TSTerrainGenerator.UI
 
             var hintLbl = UiFactory.CreateLabel(
                 infoBar,
-                "ЛКМ: рисовать • ПКМ/СКМ: двигать • Колесо: зум",
+                Loc.Tr("LMB: paint • RMB/MMB: pan • Wheel: zoom", "ЛКМ: рисовать • ПКМ/СКМ: двигать • Колесо: зум"),
                 9.5f,
                 UiTheme.TextMuted,
                 false,
@@ -1434,7 +1536,7 @@ namespace TSTerrainGenerator.UI
             if (_paintOverlay.Undo())
             {
                 RequestOverlayRebuild(immediate: true);
-                SetStatus($"Отмена штриха (осталось: {_paintOverlay.UndoCount}).", UiTheme.TextSecondary);
+                SetStatus(Loc.Tr($"Stroke undone (remaining: {_paintOverlay.UndoCount}).", $"Отмена штриха (осталось: {_paintOverlay.UndoCount})."), UiTheme.TextSecondary);
             }
         }
 
@@ -1446,7 +1548,7 @@ namespace TSTerrainGenerator.UI
             if (_paintOverlay.Redo())
             {
                 RequestOverlayRebuild(immediate: true);
-                SetStatus($"Повтор штриха (повторов: {_paintOverlay.RedoCount}).", UiTheme.TextSecondary);
+                SetStatus(Loc.Tr($"Stroke redone (redos: {_paintOverlay.RedoCount}).", $"Повтор штриха (повторов: {_paintOverlay.RedoCount})."), UiTheme.TextSecondary);
             }
         }
 
@@ -1457,7 +1559,7 @@ namespace TSTerrainGenerator.UI
 
             _paintOverlay.ClearHeights(recordUndo: true);
             RequestOverlayRebuild(immediate: true);
-            SetStatus("Ручной слой высот сброшен.", UiTheme.Gold);
+            SetStatus(Loc.Tr("Manual height layer cleared.", "Ручной слой высот сброшен."), UiTheme.Gold);
         }
 
         private void HandleClearBiomesClicked()
@@ -1467,7 +1569,7 @@ namespace TSTerrainGenerator.UI
 
             _paintOverlay.ClearBiomes(recordUndo: true);
             RequestOverlayRebuild(immediate: true);
-            SetStatus("Ручной слой биомов сброшен.", UiTheme.Gold);
+            SetStatus(Loc.Tr("Manual biome layer cleared.", "Ручной слой биомов сброшен."), UiTheme.Gold);
         }
 
         private void HandleClearWaterClicked()
@@ -1477,7 +1579,7 @@ namespace TSTerrainGenerator.UI
 
             _paintOverlay.ClearWater(recordUndo: true);
             RequestOverlayRebuild(immediate: true);
-            SetStatus("Ручной слой воды сброшен.", UiTheme.Gold);
+            SetStatus(Loc.Tr("Manual water layer cleared.", "Ручной слой воды сброшен."), UiTheme.Gold);
         }
 
         private void HandleClearRoadsClicked()
@@ -1487,7 +1589,7 @@ namespace TSTerrainGenerator.UI
 
             _paintOverlay.ClearRoads(recordUndo: true);
             RequestOverlayRebuild(immediate: true);
-            SetStatus("Ручной слой дорог сброшен.", UiTheme.Gold);
+            SetStatus(Loc.Tr("Manual road layer cleared.", "Ручной слой дорог сброшен."), UiTheme.Gold);
         }
 
         private void HandleClearPropsClicked()
@@ -1497,7 +1599,7 @@ namespace TSTerrainGenerator.UI
 
             _paintOverlay.ClearProps(recordUndo: true);
             RequestOverlayRebuild(immediate: true);
-            SetStatus("Ручной слой деталей сброшен.", UiTheme.Gold);
+            SetStatus(Loc.Tr("Manual props layer cleared.", "Ручной слой деталей сброшен."), UiTheme.Gold);
         }
 
         private void HandleClearAllClicked()
@@ -1507,7 +1609,7 @@ namespace TSTerrainGenerator.UI
 
             _paintOverlay.ClearAll(recordUndo: true);
             RequestOverlayRebuild(immediate: true);
-            SetStatus("Все ручные правки кисти сброшены.", UiTheme.Gold);
+            SetStatus(Loc.Tr("All manual brush edits cleared.", "Все ручные правки кисти сброшены."), UiTheme.Gold);
         }
 
         private void HandleGenerateOnBoardClicked()
@@ -1521,7 +1623,7 @@ namespace TSTerrainGenerator.UI
             if (_onGenerateOnBoardRequested != null)
             {
                 _onGenerateOnBoardRequested.Invoke();
-                SetStatus("Запрос генерации отправлен на доску TaleSpire.", UiTheme.Emerald);
+                SetStatus(Loc.Tr("Terrain generation sent to TaleSpire board.", "Запрос генерации отправлен на доску TaleSpire."), UiTheme.Emerald);
                 return;
             }
 
@@ -1530,7 +1632,7 @@ namespace TSTerrainGenerator.UI
 
             if (_currentResult == null)
             {
-                SetStatus("Нет данных рельефа для генерации.", UiTheme.Amber);
+                SetStatus(Loc.Tr("No terrain data to generate.", "Нет данных рельефа для генерации."), UiTheme.Amber);
                 return;
             }
 
@@ -1590,7 +1692,7 @@ namespace TSTerrainGenerator.UI
                 catch (Exception ex)
                 {
                     _logger?.LogError($"ExpandedMapModalView terrain rebuild failed: {ex}");
-                    SetStatus($"Ошибка пересчёта: {ex.Message}", UiTheme.Amber);
+                    SetStatus(Loc.Tr($"Rebuild error: {ex.Message}", $"Ошибка пересчёта: {ex.Message}"), UiTheme.Amber);
                 }
             }
         }
@@ -1704,14 +1806,16 @@ namespace TSTerrainGenerator.UI
             if (_editorShoreBlendSlider != null)
             {
                 _editorShoreBlendSlider.Slider.SetValueWithoutNotify(_settings.ShoreBlendCells);
-                _editorShoreBlendSlider.ValueLabel.text = $"{_settings.ShoreBlendCells} яч. ({_settings.ShoreBlendCells * 2} ед.)";
+                _editorShoreBlendSlider.ValueLabel.text = Loc.Tr(
+                    $"{_settings.ShoreBlendCells} cells ({_settings.ShoreBlendCells * 2} u.)",
+                    $"{_settings.ShoreBlendCells} яч. ({_settings.ShoreBlendCells * 2} ед.)");
             }
 
             if (_editorShoreTilesToggleBtn != null)
             {
                 _editorShoreTilesToggleBtn.Label.text = _settings.BlendShorelineTiles
-                    ? "[✓] Песок / галька у воды"
-                    : "[ ] Без прибрежных тайлов";
+                    ? Loc.Tr("[✓] Sand / gravel along water", "[✓] Песок / галька у воды")
+                    : Loc.Tr("[ ] No shoreline tiles", "[ ] Без прибрежных тайлов");
                 HighlightToggleBtn(_editorShoreTilesToggleBtn, _settings.BlendShorelineTiles);
             }
         }
@@ -1724,7 +1828,7 @@ namespace TSTerrainGenerator.UI
             if (_selectedBiomeLabel != null)
             {
                 var def = BiomeCatalog.GetBiome(_selectedPaintBiome);
-                _selectedBiomeLabel.text = $"Выбран: {def.NameRu}";
+                _selectedBiomeLabel.text = Loc.Tr($"Selected: {def.NameRu}", $"Выбран: {def.NameRu}");
             }
         }
 
@@ -1742,12 +1846,12 @@ namespace TSTerrainGenerator.UI
             int cap = _settings.MaxPropsPerCell;
             if (cap <= TerrainGenSettings.RecommendedMaxPropsPerCell)
             {
-                _propLimitReadoutLabel.text = $"Лимит: ≤{cap} об./тайл (безопасно)";
+                _propLimitReadoutLabel.text = Loc.Tr($"Cap: ≤{cap} obj./tile (safe)", $"Лимит: ≤{cap} об./тайл (безопасно)");
                 _propLimitReadoutLabel.color = UiTheme.Emerald;
             }
             else
             {
-                _propLimitReadoutLabel.text = $"⚠ Лимит: ≤{cap} об./тайл — на свой страх и риск!";
+                _propLimitReadoutLabel.text = Loc.Tr($"⚠ Cap: ≤{cap} obj./tile — at your own risk!", $"⚠ Лимит: ≤{cap} об./тайл — на свой страх и риск!");
                 _propLimitReadoutLabel.color = cap >= 6
                     ? new Color(1.00f, 0.42f, 0.34f, 1f)
                     : UiTheme.Amber;
@@ -1760,7 +1864,9 @@ namespace TSTerrainGenerator.UI
                 return;
 
             bool on = _settings.ShowPropsOnPreview;
-            _showPropsPreviewBtn.Label.text = on ? "[✓] Детали" : "[ ] Детали";
+            _showPropsPreviewBtn.Label.text = on
+                ? Loc.Tr("[✓] Props", "[✓] Детали")
+                : Loc.Tr("[ ] Props", "[ ] Детали");
             HighlightToggleBtn(_showPropsPreviewBtn, on);
         }
 
@@ -1788,8 +1894,8 @@ namespace TSTerrainGenerator.UI
                 return;
 
             _flattenAutoPickBtn.Label.text = _flattenAutoPickOnClick
-                ? "[✓] Брать высоту по клику"
-                : "[ ] Брать высоту по клику";
+                ? Loc.Tr("[✓] Sample height on click", "[✓] Брать высоту по клику")
+                : Loc.Tr("[ ] Sample height on click", "[ ] Брать высоту по клику");
             HighlightToggleBtn(_flattenAutoPickBtn, _flattenAutoPickOnClick);
         }
 
@@ -1820,23 +1926,25 @@ namespace TSTerrainGenerator.UI
             SetButtonInteractable(_undoBtn, canUndo, UiTheme.BtnDefault);
             SetButtonInteractable(_redoBtn, canRedo, UiTheme.BtnDefault);
 
-            UpdateClearButton(_clearHeightsBtn, "Высоты", hCnt, hasH, UiTheme.BtnDefault);
-            UpdateClearButton(_clearBiomesBtn, "Биомы", bCnt, hasB, UiTheme.BtnDefault);
-            UpdateClearButton(_clearWaterBtn, "Вода", wCnt, hasW, UiTheme.BtnDefault);
-            UpdateClearButton(_clearRoadsBtn, "Дороги", rCnt, hasR, UiTheme.BtnDefault);
-            UpdateClearButton(_clearPropsBtn, "Детали", pCnt, hasP, UiTheme.BtnDefault);
+            UpdateClearButton(_clearHeightsBtn, Loc.Tr("Heights", "Высоты"), hCnt, hasH, UiTheme.BtnDefault);
+            UpdateClearButton(_clearBiomesBtn, Loc.Tr("Biomes", "Биомы"), bCnt, hasB, UiTheme.BtnDefault);
+            UpdateClearButton(_clearWaterBtn, Loc.Tr("Water", "Вода"), wCnt, hasW, UiTheme.BtnDefault);
+            UpdateClearButton(_clearRoadsBtn, Loc.Tr("Roads", "Дороги"), rCnt, hasR, UiTheme.BtnDefault);
+            UpdateClearButton(_clearPropsBtn, Loc.Tr("Props", "Детали"), pCnt, hasP, UiTheme.BtnDefault);
             SetButtonInteractable(_clearAllBtn, hasAny, hasAny ? UiTheme.BtnDanger : UiTheme.BtnSubtle);
 
             if (_editsSummaryLabel != null)
             {
                 if (!hasAny)
                 {
-                    _editsSummaryLabel.text = "Ручных правок нет";
+                    _editsSummaryLabel.text = Loc.Tr("No manual edits", "Ручных правок нет");
                     _editsSummaryLabel.color = UiTheme.TextMuted;
                 }
                 else
                 {
-                    _editsSummaryLabel.text = $"Выс:{hCnt} • Биом:{bCnt} • Вода:{wCnt} • Дор:{rCnt} • Дет:{pCnt}";
+                    _editsSummaryLabel.text = Loc.Tr(
+                        $"Hgt:{hCnt} • Bio:{bCnt} • Wat:{wCnt} • Rd:{rCnt} • Prp:{pCnt}",
+                        $"Выс:{hCnt} • Биом:{bCnt} • Вода:{wCnt} • Дор:{rCnt} • Дет:{pCnt}");
                     _editsSummaryLabel.color = UiTheme.Gold;
                 }
             }
@@ -1881,15 +1989,17 @@ namespace TSTerrainGenerator.UI
             {
                 if (_currentResult != null)
                 {
-                    _cursorInfoLabel.text =
-                        $"Карта {_currentResult.Width2x2}×{_currentResult.Depth2x2} " +
-                        $"({_currentResult.WorldWidthUnits:0}×{_currentResult.WorldDepthUnits:0} ед.) | " +
+                    _cursorInfoLabel.text = Loc.Tr(
+                        $"Map {_currentResult.Width2x2}×{_currentResult.Depth2x2} ({_currentResult.WorldWidthUnits:0}×{_currentResult.WorldDepthUnits:0} u.) | " +
+                        $"Water: {_currentResult.WaterCellCount} | Roads: {_currentResult.RoadCellCount} | " +
+                        $"Props: {_currentResult.TotalPropCount} | Zoom: {zoomPct}%",
+                        $"Карта {_currentResult.Width2x2}×{_currentResult.Depth2x2} ({_currentResult.WorldWidthUnits:0}×{_currentResult.WorldDepthUnits:0} ед.) | " +
                         $"Вода: {_currentResult.WaterCellCount} | Дор: {_currentResult.RoadCellCount} | " +
-                        $"Детали: {_currentResult.TotalPropCount} | Зум: {zoomPct}%";
+                        $"Детали: {_currentResult.TotalPropCount} | Зум: {zoomPct}%");
                 }
                 else
                 {
-                    _cursorInfoLabel.text = $"Зум: {zoomPct}%";
+                    _cursorInfoLabel.text = Loc.Tr($"Zoom: {zoomPct}%", $"Зум: {zoomPct}%");
                 }
                 return;
             }
@@ -1903,15 +2013,17 @@ namespace TSTerrainGenerator.UI
             {
                 string kindName = cell.WaterKind != WaterBodyKind.None
                     ? TerrainPaintOverlay.GetWaterBodyKindNameRu(cell.WaterKind)
-                    : (cell.IsManualWater ? "Вода (ручн.)" : "Вода");
+                    : (cell.IsManualWater ? Loc.Tr("Water (manual)", "Вода (ручн.)") : Loc.Tr("Water", "Вода"));
                 surfaceText = cell.WaterDepthSteps > 0
-                    ? $"{kindName} (дно −{cell.WaterDepthSteps} сл.)"
+                    ? Loc.Tr($"{kindName} (bed −{cell.WaterDepthSteps} sl.)", $"{kindName} (дно −{cell.WaterDepthSteps} сл.)")
                     : kindName;
             }
             else
             {
                 string biomeName = BiomeCatalog.GetBiome(cell.ResolvedBiome).ShortNameRu;
-                surfaceText = cell.IsShoreline ? $"{biomeName} (берег)" : biomeName;
+                surfaceText = cell.IsShoreline
+                    ? Loc.Tr($"{biomeName} (shore)", $"{biomeName} (берег)")
+                    : biomeName;
             }
 
             string roadSegment = string.Empty;
@@ -1919,23 +2031,21 @@ namespace TSTerrainGenerator.UI
             {
                 string matName = RoadCatalog.GetRoadMaterialShortNameRu(cell.RoadMaterial);
                 roadSegment = cell.IsManualRoad
-                    ? $" | Дорога (ручн., {matName})"
-                    : $" | Дорога (авто, {matName})";
+                    ? Loc.Tr($" | Road (manual, {matName})", $" | Дорога (ручн., {matName})")
+                    : Loc.Tr($" | Road (auto, {matName})", $" | Дорога (авто, {matName})");
             }
             else if (cell.IsRoadShoulder)
             {
-                roadSegment = " | Обочина";
+                roadSegment = Loc.Tr(" | Verge", " | Обочина");
             }
 
             int cellProps = _currentResult.CellPropCount != null
                 ? _currentResult.CellPropCount[gx, gz]
                 : 0;
 
-            _cursorInfoLabel.text =
-                $"X:{worldX} Z:{worldZ} (2×2: {gx},{gz}) | " +
-                $"Выс: {cell.WorldY:0.0} ({cell.ElevationStep} сл.) | " +
-                $"{surfaceText}{roadSegment} | " +
-                $"Детали: {cellProps} | Зум: {zoomPct}%";
+            _cursorInfoLabel.text = Loc.Tr(
+                $"X:{worldX} Z:{worldZ} (2×2: {gx},{gz}) | Hgt: {cell.WorldY:0.0} ({cell.ElevationStep} sl.) | {surfaceText}{roadSegment} | Props: {cellProps} | Zoom: {zoomPct}%",
+                $"X:{worldX} Z:{worldZ} (2×2: {gx},{gz}) | Выс: {cell.WorldY:0.0} ({cell.ElevationStep} сл.) | {surfaceText}{roadSegment} | Детали: {cellProps} | Зум: {zoomPct}%");
         }
 
         private void UpdateBoardStatusIfIdle()
@@ -1952,7 +2062,7 @@ namespace TSTerrainGenerator.UI
             if (_settings != null && _settings.MaxElevationSteps > 0)
             {
                 int step = Mathf.RoundToInt(norm01 * _settings.MaxElevationSteps);
-                return $"{pct}% ({step} сл.)";
+                return Loc.Tr($"{pct}% ({step} sl.)", $"{pct}% ({step} сл.)");
             }
             return $"{pct}%";
         }
@@ -1963,9 +2073,9 @@ namespace TSTerrainGenerator.UI
             if (Mathf.Abs(radiusCells - rounded) < 0.05f)
             {
                 int rInt = Mathf.RoundToInt(rounded);
-                return $"{rInt} яч. ({rInt * 2} ед.)";
+                return Loc.Tr($"{rInt} cells ({rInt * 2} u.)", $"{rInt} яч. ({rInt * 2} ед.)");
             }
-            return $"{radiusCells:0.0} яч. ({radiusCells * 2f:0.#} ед.)";
+            return Loc.Tr($"{radiusCells:0.0} cells ({radiusCells * 2f:0.#} u.)", $"{radiusCells:0.0} яч. ({radiusCells * 2f:0.#} ед.)");
         }
 
         private static void TightenSliderValueWidth(LabeledSliderControl ctrl, float minW, float prefW)

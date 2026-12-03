@@ -45,9 +45,12 @@ namespace TSTerrainGenerator.Core
     /// </summary>
     public sealed class RoadTileDef
     {
+        private readonly string _displayNameRu;
+
         public string Guid { get; }
         public string AssetName { get; }
-        public string DisplayNameRu { get; }
+        public string DisplayNameEn { get; }
+        public string DisplayNameRu => Loc.Tr(DisplayNameEn, _displayNameRu);
         public RoadTilePieceKind PieceKind { get; }
         public float Weight { get; }
         public bool IsHalfThickness { get; }
@@ -70,7 +73,8 @@ namespace TSTerrainGenerator.Core
         {
             Guid = guid;
             AssetName = assetName;
-            DisplayNameRu = displayNameRu;
+            DisplayNameEn = $"{assetName.Trim()} (2x2)";
+            _displayNameRu = displayNameRu;
             PieceKind = pieceKind;
             Weight = weight;
             IsHalfThickness = isHalfThickness;
@@ -79,6 +83,7 @@ namespace TSTerrainGenerator.Core
             AsSurfaceTileDef = new SurfaceTile2x2Def(
                 guid,
                 assetName,
+                DisplayNameEn,
                 displayNameRu,
                 BiomeId.AncientRuins,
                 weight,
@@ -94,11 +99,20 @@ namespace TSTerrainGenerator.Core
     /// </summary>
     public sealed class RoadMaterialDef
     {
+        private readonly string _nameRu;
+        private readonly string _shortNameRu;
+        private readonly string _descriptionRu;
+        private readonly string _tilesSummaryRu;
+
         public RoadMaterial Id { get; }
-        public string NameRu { get; }
-        public string ShortNameRu { get; }
-        public string DescriptionRu { get; }
-        public string TilesSummaryRu { get; }
+        public string NameEn { get; }
+        public string ShortNameEn { get; }
+        public string DescriptionEn { get; }
+        public string TilesSummaryEn { get; }
+        public string NameRu => Loc.Tr(NameEn, _nameRu);
+        public string ShortNameRu => Loc.Tr(ShortNameEn, _shortNameRu);
+        public string DescriptionRu => Loc.Tr(DescriptionEn, _descriptionRu);
+        public string TilesSummaryRu => Loc.Tr(TilesSummaryEn, _tilesSummaryRu);
         public RgbColor PreviewColor { get; }
         public RgbColor BorderColor { get; }
         public bool IsHalfThickness { get; }
@@ -116,6 +130,10 @@ namespace TSTerrainGenerator.Core
 
         public RoadMaterialDef(
             RoadMaterial id,
+            string nameEn,
+            string shortNameEn,
+            string descriptionEn,
+            string tilesSummaryEn,
             string nameRu,
             string shortNameRu,
             string descriptionRu,
@@ -128,10 +146,14 @@ namespace TSTerrainGenerator.Core
             IReadOnlyList<RoadTileDef> tiles)
         {
             Id = id;
-            NameRu = nameRu;
-            ShortNameRu = shortNameRu;
-            DescriptionRu = descriptionRu;
-            TilesSummaryRu = tilesSummaryRu;
+            NameEn = nameEn;
+            ShortNameEn = shortNameEn;
+            DescriptionEn = descriptionEn;
+            TilesSummaryEn = tilesSummaryEn;
+            _nameRu = nameRu;
+            _shortNameRu = shortNameRu;
+            _descriptionRu = descriptionRu;
+            _tilesSummaryRu = tilesSummaryRu;
             PreviewColor = previewColor;
             BorderColor = borderColor;
             IsHalfThickness = isHalfThickness;
@@ -173,10 +195,17 @@ namespace TSTerrainGenerator.Core
 
     public sealed class RoadTypeDef
     {
+        private readonly string _nameRu;
+        private readonly string _shortNameRu;
+        private readonly string _descriptionRu;
+
         public RoadType Id { get; }
-        public string NameRu { get; }
-        public string ShortNameRu { get; }
-        public string DescriptionRu { get; }
+        public string NameEn { get; }
+        public string ShortNameEn { get; }
+        public string DescriptionEn { get; }
+        public string NameRu => Loc.Tr(NameEn, _nameRu);
+        public string ShortNameRu => Loc.Tr(ShortNameEn, _shortNameRu);
+        public string DescriptionRu => Loc.Tr(DescriptionEn, _descriptionRu);
         public RgbColor PreviewColor { get; }
         public int DefaultWidthCells { get; }
         public int DefaultShoulderBlendCells { get; }
@@ -186,6 +215,9 @@ namespace TSTerrainGenerator.Core
 
         public RoadTypeDef(
             RoadType id,
+            string nameEn,
+            string shortNameEn,
+            string descriptionEn,
             string nameRu,
             string shortNameRu,
             string descriptionRu,
@@ -197,9 +229,12 @@ namespace TSTerrainGenerator.Core
             RoadMaterial defaultMaterial)
         {
             Id = id;
-            NameRu = nameRu;
-            ShortNameRu = shortNameRu;
-            DescriptionRu = descriptionRu;
+            NameEn = nameEn;
+            ShortNameEn = shortNameEn;
+            DescriptionEn = descriptionEn;
+            _nameRu = nameRu;
+            _shortNameRu = shortNameRu;
+            _descriptionRu = descriptionRu;
             PreviewColor = previewColor;
             DefaultWidthCells = defaultWidthCells;
             DefaultShoulderBlendCells = defaultShoulderBlendCells;
@@ -283,6 +318,9 @@ namespace TSTerrainGenerator.Core
         {
             new RoadTypeDef(
                 RoadType.Trail,
+                "Footpath Trail",
+                "Trail",
+                "Narrow winding footpath (1 cell = 2 u.) gently skirting steep hills.",
                 "Тропинка",
                 "Тропа",
                 "Узкая извилистая тропа (1 яч. = 2 ед.) с мягким огибанием крутых холмов.",
@@ -295,6 +333,9 @@ namespace TSTerrainGenerator.Core
 
             new RoadTypeDef(
                 RoadType.CountryRoad,
+                "Country Road",
+                "Country",
+                "Packed rural track (2 cells = 4 u.) with smoothed roadside verges.",
                 "Просёлочная дорога",
                 "Просёлочная",
                 "Укатанная сельская дорога (2 яч. = 4 ед.) со сглаженными обочинами.",
@@ -307,6 +348,9 @@ namespace TSTerrainGenerator.Core
 
             new RoadTypeDef(
                 RoadType.IntercityHighway,
+                "King's Highway",
+                "Highway",
+                "Wide paved highway (3 cells = 6 u.) smoothly avoiding slopes with broad shoulders.",
                 "Межгородской тракт",
                 "Тракт",
                 "Широкий мощёный тракт (3 яч. = 6 ед.), плавно обходящий склоны с широкими откосами.",
@@ -322,6 +366,10 @@ namespace TSTerrainGenerator.Core
         {
             new RoadMaterialDef(
                 RoadMaterial.GrassyTrail,
+                "Grassy Trail",
+                "Trail",
+                "Beaten footpath with grassy edges and auto-fitted corners, T-junctions, and crossroads.",
+                "Grassy Road (Straight / Corner / T / Crossroad, 2×2, 0.5 u.)",
                 "Тропа по траве",
                 "Тропа",
                 "Утоптанная тропа с травяными кромками и автостыковкой поворотов, T-развязок и перекрёстков.",
@@ -365,6 +413,10 @@ namespace TSTerrainGenerator.Core
 
             new RoadMaterialDef(
                 RoadMaterial.GravelDirt,
+                "Gravel / Dirt",
+                "Gravel",
+                "Packed rural gravel-and-dirt road made of compacted earth and stony soil.",
+                "burrow_floor_2x2_01, Tilled Earth, Desert Ground Dry 01 (2×2, 0.5 u.)",
                 "Гравий / Грунт",
                 "Гравий",
                 "Плотный грунтово-гравийный просёлок из укатанной земли и каменистой почвы.",
@@ -401,6 +453,10 @@ namespace TSTerrainGenerator.Core
 
             new RoadMaterialDef(
                 RoadMaterial.SandstoneTrack,
+                "Sandstone Track",
+                "Sandstone",
+                "Desert caravan track and steppe road built from four sandstone road variants.",
+                "Desert Ground Road 01..04 (2×2, 0.5 u.)",
                 "Песчаный тракт",
                 "Песчаник",
                 "Караванный песчаный тракт и степная колея из четырёх вариаций дорожных плит.",
@@ -444,6 +500,10 @@ namespace TSTerrainGenerator.Core
 
             new RoadMaterialDef(
                 RoadMaterial.Cobblestone,
+                "Cobblestone",
+                "Cobble",
+                "Town and royal cobblestone road double-stacked (2×0.25 u.) over solid rock foundation.",
+                "CobbleStone Floor 01 / Edge / Corner (2×2, 0.25×2 + Rock 01)",
                 "Брусчатка",
                 "Брусчатка",
                 "Городская и королевская брусчатка с двойной укладкой по высоте (2×0.25 ед.) и скальным фундаментом без щелей.",
@@ -483,6 +543,10 @@ namespace TSTerrainGenerator.Core
 
             new RoadMaterialDef(
                 RoadMaterial.MedievalFlagstone,
+                "Flagstone",
+                "Flagstone",
+                "Heavy dressed flagstones for medieval highways and fortress courtyards (6 variants 2×2).",
+                "Moorgoth Medieval Floor 01..05 + shogun_stoneFloor2x2 (2×2, 0.5 u.)",
                 "Каменная кладка",
                 "Кладка",
                 "Тяжёлые тёсаные плиты средневекового тракта и крепостного двора (6 вариантов 2×2).",
@@ -540,6 +604,10 @@ namespace TSTerrainGenerator.Core
 
             new RoadMaterialDef(
                 RoadMaterial.AncientPaved,
+                "Ancient Paved",
+                "Ancient",
+                "Weathered and cracked imperial flagstones of an ancient abandoned highway.",
+                "Castle Ruins floor stone 2x2, Castle Ruins Floor 01, Dungeon Floor - Cracked (2×2)",
                 "Древняя мостовая",
                 "Древняя",
                 "Выветренные и потрескавшиеся имперские плиты древнего заброшенного тракта.",
@@ -730,11 +798,11 @@ namespace TSTerrainGenerator.Core
         {
             switch (layout)
             {
-                case AutoRoadLayout.Disabled: return "Только ручные";
-                case AutoRoadLayout.SingleThroughRoad: return "Сквозной тракт";
-                case AutoRoadLayout.Crossroads: return "Перекрёсток";
-                case AutoRoadLayout.ForkThreeWay: return "Развилка (3)";
-                case AutoRoadLayout.WindingValleyPath: return "Серпантин";
+                case AutoRoadLayout.Disabled: return Loc.Tr("Manual Only", "Только ручные");
+                case AutoRoadLayout.SingleThroughRoad: return Loc.Tr("Through Road", "Сквозной тракт");
+                case AutoRoadLayout.Crossroads: return Loc.Tr("Crossroads", "Перекрёсток");
+                case AutoRoadLayout.ForkThreeWay: return Loc.Tr("3-Way Fork", "Развилка (3)");
+                case AutoRoadLayout.WindingValleyPath: return Loc.Tr("Switchbacks", "Серпантин");
                 default: return layout.ToString();
             }
         }

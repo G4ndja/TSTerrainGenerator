@@ -35,10 +35,12 @@ namespace TSTerrainGenerator.TaleSpire
         private readonly ManualLogSource _logger;
         private readonly Func<DockSide> _dockSideProvider;
         private readonly Action _onSaveSettings;
+        private readonly Action _onToggleLanguage;
 
         private GUIManager _mountedGui;
         private UI_BorderContainer _mountedContainer;
         private GameObject _dockTriggerRoot;
+        private UIContainerContent _dockContent;
         private GameObject _windowRoot;
         private TerrainGeneratorPanelView _panelView;
         private GameObject _expandedModalRoot;
@@ -61,7 +63,8 @@ namespace TSTerrainGenerator.TaleSpire
             Sprite tabIcon,
             ManualLogSource logger,
             Func<DockSide> dockSideProvider,
-            Action onSaveSettings)
+            Action onSaveSettings,
+            Action onToggleLanguage = null)
         {
             _settings = settings ?? new TerrainGenSettings();
             _paintOverlay = paintOverlay ?? new TerrainPaintOverlay(_settings.GridWidth2x2, _settings.GridDepth2x2);
@@ -69,6 +72,26 @@ namespace TSTerrainGenerator.TaleSpire
             _logger = logger;
             _dockSideProvider = dockSideProvider;
             _onSaveSettings = onSaveSettings;
+            _onToggleLanguage = onToggleLanguage;
+        }
+
+        public void RefreshLanguage()
+        {
+            try
+            {
+                if (_dockContent != null)
+                {
+                    ContentNameField?.SetValue(_dockContent, Loc.Tr("Terrain Generator", "Генератор Ландшафта"));
+                    _mountedContainer?.RequestIconUpdate();
+                }
+
+                _panelView?.RebuildForLanguageChange();
+                _expandedModalView?.RebuildForLanguageChange();
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning($"Failed to refresh UI language: {ex.Message}");
+            }
         }
 
         public void Shutdown()
@@ -169,7 +192,8 @@ namespace TSTerrainGenerator.TaleSpire
                         HandleModalPaintOverlayMutated,
                         HandleModalPreviewModeChanged,
                         HandleModalGenerateOnBoardRequested,
-                        HandleModalSettingsMutated);
+                        HandleModalSettingsMutated,
+                        _onToggleLanguage);
                     _expandedModalRoot.SetActive(false);
 
                     // 2. Vertical side-panel window (sortingOrder = 52, parked along screen edge)
@@ -215,7 +239,8 @@ namespace TSTerrainGenerator.TaleSpire
                         _onSaveSettings,
                         OpenExpandedMap,
                         HandlePanelTerrainUpdated,
-                        HandlePanelSettingsChanged);
+                        HandlePanelSettingsChanged,
+                        _onToggleLanguage);
 
                     _windowRoot.SetActive(false);
                 }
@@ -224,6 +249,7 @@ namespace TSTerrainGenerator.TaleSpire
                 {
                     UnityEngine.Object.Destroy(_dockTriggerRoot);
                     _dockTriggerRoot = null;
+                    _dockContent = null;
                 }
 
                 if (targetContainer != null)
@@ -242,12 +268,13 @@ namespace TSTerrainGenerator.TaleSpire
                         drt.localScale = Vector3.one;
 
                         var content = _dockTriggerRoot.AddComponent<UIContainerContent>();
+                        _dockContent = content;
                         content.GMVisable = true;
                         content.PlayerVisable = false;
                         content.SpectatorVisable = false;
                         content.AllowedOutsideOfBoards = false;
                         ContentIconField?.SetValue(content, _tabIcon);
-                        ContentNameField?.SetValue(content, "Генератор Ландшафта");
+                        ContentNameField?.SetValue(content, Loc.Tr("Terrain Generator", "Генератор Ландшафта"));
 
                         var relay = _dockTriggerRoot.AddComponent<DockTriggerRelay>();
                         relay.Initialize(targetContainer, Toggle);

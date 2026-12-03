@@ -65,6 +65,7 @@ namespace TSTerrainGenerator.UI
         private Vector2 _panStartOffset;
 
         public float Zoom => _zoom;
+        public Vector2 PanOffset => _panOffset;
         public int ZoomPercent => Mathf.RoundToInt(_zoom * 100f);
         public int GridWidth => _gridW;
         public int GridDepth => _gridD;
@@ -185,6 +186,14 @@ namespace TSTerrainGenerator.UI
             _brushCircleImage.raycastTarget = false;
             _brushCircleRect.gameObject.SetActive(false);
 
+            RefreshMapTransform();
+        }
+
+        public void RestoreViewState(float zoom, Vector2 panOffset)
+        {
+            EnsureInitialized();
+            _zoom = Mathf.Clamp(zoom, MinZoom, MaxZoom);
+            _panOffset = panOffset;
             RefreshMapTransform();
         }
 

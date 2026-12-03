@@ -551,19 +551,19 @@ namespace TSTerrainGenerator.Core
         {
             switch (mode)
             {
-                case PaintToolMode.None: return "Просмотр / Навигация";
-                case PaintToolMode.HeightRaise: return "Поднять рельеф";
-                case PaintToolMode.HeightLower: return "Опустить рельеф";
-                case PaintToolMode.HeightFlatten: return "Выровнять высоту";
-                case PaintToolMode.HeightSmooth: return "Сгладить рельеф";
-                case PaintToolMode.BiomePaint: return "Кисть биома";
-                case PaintToolMode.BiomeErase: return "Стереть биом";
-                case PaintToolMode.RoadPaint: return "Нарисовать дорогу";
-                case PaintToolMode.RoadErase: return "Стереть дорогу";
-                case PaintToolMode.WaterPaint: return "Нарисовать воду";
-                case PaintToolMode.WaterErase: return "Стереть воду";
-                case PaintToolMode.PropPaint: return "Кисть декора (пропы)";
-                case PaintToolMode.PropErase: return "Стереть декор (пропы)";
+                case PaintToolMode.None: return Loc.Tr("Inspect / Pan", "Просмотр / Навигация");
+                case PaintToolMode.HeightRaise: return Loc.Tr("Raise Terrain", "Поднять рельеф");
+                case PaintToolMode.HeightLower: return Loc.Tr("Lower Terrain", "Опустить рельеф");
+                case PaintToolMode.HeightFlatten: return Loc.Tr("Flatten Height", "Выровнять высоту");
+                case PaintToolMode.HeightSmooth: return Loc.Tr("Smooth Terrain", "Сгладить рельеф");
+                case PaintToolMode.BiomePaint: return Loc.Tr("Paint Biome", "Кисть биома");
+                case PaintToolMode.BiomeErase: return Loc.Tr("Erase Biome", "Стереть биом");
+                case PaintToolMode.RoadPaint: return Loc.Tr("Paint Road", "Нарисовать дорогу");
+                case PaintToolMode.RoadErase: return Loc.Tr("Erase Road", "Стереть дорогу");
+                case PaintToolMode.WaterPaint: return Loc.Tr("Paint Water", "Нарисовать воду");
+                case PaintToolMode.WaterErase: return Loc.Tr("Erase Water", "Стереть воду");
+                case PaintToolMode.PropPaint: return Loc.Tr("Paint Details", "Кисть декора (пропы)");
+                case PaintToolMode.PropErase: return Loc.Tr("Erase Details", "Стереть декор (пропы)");
                 default: return mode.ToString();
             }
         }
@@ -572,9 +572,9 @@ namespace TSTerrainGenerator.Core
         {
             switch (waterType)
             {
-                case WaterBrushType.Stream: return "Ручей";
-                case WaterBrushType.River: return "Река";
-                case WaterBrushType.Lake: return "Озеро";
+                case WaterBrushType.Stream: return Loc.Tr("Stream", "Ручей");
+                case WaterBrushType.River: return Loc.Tr("River", "Река");
+                case WaterBrushType.Lake: return Loc.Tr("Lake", "Озеро");
                 default: return waterType.ToString();
             }
         }
@@ -584,11 +584,11 @@ namespace TSTerrainGenerator.Core
             switch (kind)
             {
                 case WaterBodyKind.None: return "—";
-                case WaterBodyKind.Natural: return "Вода";
-                case WaterBodyKind.Stream: return "Ручей";
-                case WaterBodyKind.River: return "Река";
-                case WaterBodyKind.Lake: return "Озеро";
-                case WaterBodyKind.Sea: return "Море";
+                case WaterBodyKind.Natural: return Loc.Tr("Water", "Вода");
+                case WaterBodyKind.Stream: return Loc.Tr("Stream", "Ручей");
+                case WaterBodyKind.River: return Loc.Tr("River", "Река");
+                case WaterBodyKind.Lake: return Loc.Tr("Lake", "Озеро");
+                case WaterBodyKind.Sea: return Loc.Tr("Sea", "Море");
                 default: return kind.ToString();
             }
         }

@@ -16,9 +16,9 @@ namespace TSTerrainGenerator
     [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
     public sealed class Plugin : BaseUnityPlugin
     {
-        public const string PluginGuid = "com.akmen.talespire.terraingenerator";
+        public const string PluginGuid = "com.g4ndja.talespire.terraingenerator";
         public const string PluginName = "TSTerrainGenerator";
-        public const string PluginVersion = "0.9.7";
+        public const string PluginVersion = "1.0.0";
         public const string StorageFolderName = "TSTerrainGenerator";
 
         private static readonly ConcurrentQueue<Action> MainThreadQueue = new ConcurrentQueue<Action>();
@@ -26,6 +26,7 @@ namespace TSTerrainGenerator
         public static Plugin Instance { get; private set; }
         internal static ManualLogSource LogSource { get; private set; }
 
+        private ConfigEntry<UiLanguage> _uiLanguage;
         private ConfigEntry<KeyCode> _toggleHotkey;
         private ConfigEntry<DockSide> _dockSide;
 
@@ -48,22 +49,31 @@ namespace TSTerrainGenerator
             LogSource = Logger;
             InjectionFlagHelper.Initialize(this, Logger);
 
+            _uiLanguage = Config.Bind(
+                "General",
+                "Language",
+                UiLanguage.English,
+                "In-game UI language (English by default, or Russian). Can also be switched anytime in the mod header.");
+
             _toggleHotkey = Config.Bind(
-                "Общие",
+                "General",
                 "ToggleHotkey",
                 KeyCode.Insert,
-                "Клавиша открытия/закрытия окна процедурного генератора ландшафта.");
+                "Hotkey to open or close the procedural terrain generator window.");
 
             _dockSide = Config.Bind(
-                "Интерфейс",
+                "Interface",
                 "DockSide",
                 DockSide.Right,
-                "Сторона встроенной боковой панели TaleSpire (Right или Left) для кнопки генератора.");
+                "Side of TaleSpire's built-in border dock (Right or Left) for the generator icon.");
+
+            Loc.Current = _uiLanguage.Value;
 
             string storageDir = Path.Combine(Paths.ConfigPath, StorageFolderName);
             Directory.CreateDirectory(storageDir);
             _settingsFilePath = Path.Combine(storageDir, "terrain_settings.json");
             _settings = LoadOrCreateSettings();
+            _settings.Language = _uiLanguage.Value;
             _paintOverlay = new TerrainPaintOverlay(_settings.GridWidth2x2, _settings.GridDepth2x2);
 
             _tabIcon = FloatingWindowHost.CreateTerrainDockIconSprite();
@@ -73,9 +83,17 @@ namespace TSTerrainGenerator
                 _tabIcon,
                 Logger,
                 () => _dockSide.Value,
-                SaveSettings);
+                SaveSettings,
+                ToggleUiLanguage);
 
             _dockSide.SettingChanged += (_, __) => EnqueueMainThread(() => _windowHost.EnsureMounted());
+            _uiLanguage.SettingChanged += (_, __) => EnqueueMainThread(() =>
+            {
+                Loc.Current = _uiLanguage.Value;
+                if (_settings != null)
+                    _settings.Language = _uiLanguage.Value;
+                _windowHost?.RefreshLanguage();
+            });
 
             GUIManager.OnGUIManagerInitalized += OnGuiManagerInitialized;
             SceneManager.sceneLoaded += OnSceneLoaded;
@@ -83,7 +101,7 @@ namespace TSTerrainGenerator
             if (GUIManager.HasInstance && GUIManager.Instance.HasInitalized)
                 _windowHost.EnsureMounted();
 
-            Logger.LogInfo($"{PluginName} v{PluginVersion} loaded. Hotkey={_toggleHotkey.Value}, Dock={_dockSide.Value}.");
+            Logger.LogInfo($"{PluginName} v{PluginVersion} loaded. Language={_uiLanguage.Value}, Hotkey={_toggleHotkey.Value}, Dock={_dockSide.Value}.");
         }
 
         private void OnDestroy()
@@ -165,6 +183,21 @@ namespace TSTerrainGenerator
             var fresh = new TerrainGenSettings();
             fresh.ClampAndValidate();
             return fresh;
+        }
+
+        private void ToggleUiLanguage()
+        {
+            UiLanguage next = Loc.Current == UiLanguage.English ? UiLanguage.Russian : UiLanguage.English;
+            Loc.Current = next;
+            if (_settings != null)
+                _settings.Language = next;
+
+            if (_uiLanguage != null && _uiLanguage.Value != next)
+                _uiLanguage.Value = next;
+            else
+                _windowHost?.RefreshLanguage();
+
+            SaveSettings();
         }
 
         private void SaveSettings()

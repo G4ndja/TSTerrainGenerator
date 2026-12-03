@@ -8,9 +8,11 @@
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     <Optimize>true</Optimize>
-    <DebugType>portable</DebugType>
-    <TaleSpireManagedDir Condition="'$(TaleSpireManagedDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\TaleSpire\TaleSpire_Data\Managed</TaleSpireManagedDir>
-    <GaleProfileDir Condition="'$(GaleProfileDir)' == ''">C:\Users\AKMEN\AppData\Roaming\com.kesomannen.gale\talespire\profiles\ModDevMain</GaleProfileDir>
+    <DebugType>none</DebugType>
+    <Version>1.0.0</Version>
+    <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277</MSBuildWarningsAsMessages>
+    <TaleSpireManagedDir Condition="'$(TaleSpireManagedDir)' == ''">$(MSBuildProgramFiles32)\Steam\steamapps\common\TaleSpire\TaleSpire_Data\Managed</TaleSpireManagedDir>
+    <GaleProfileDir Condition="'$(GaleProfileDir)' == ''">$(APPDATA)\com.kesomannen.gale\talespire\profiles\ModDevMain</GaleProfileDir>
   </PropertyGroup>
 
   <ItemGroup>

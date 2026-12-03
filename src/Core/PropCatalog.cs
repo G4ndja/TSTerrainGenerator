@@ -863,11 +863,11 @@ namespace TSTerrainGenerator.Core
         {
             switch (category)
             {
-                case PropCategory.AllBiome: return "Весь декор биома";
-                case PropCategory.Trees: return "Деревья и кусты";
-                case PropCategory.Grass: return "Трава и флора";
-                case PropCategory.Rocks: return "Камни и валуны";
-                case PropCategory.Debris: return "Коряги и мусор";
+                case PropCategory.AllBiome: return Loc.Tr("All Biome Details", "Весь декор биома");
+                case PropCategory.Trees: return Loc.Tr("Trees & Bushes", "Деревья и кусты");
+                case PropCategory.Grass: return Loc.Tr("Grass & Flora", "Трава и флора");
+                case PropCategory.Rocks: return Loc.Tr("Rocks & Boulders", "Камни и валуны");
+                case PropCategory.Debris: return Loc.Tr("Logs & Debris", "Коряги и мусор");
                 default: return category.ToString();
             }
         }
@@ -876,11 +876,11 @@ namespace TSTerrainGenerator.Core
         {
             switch (category)
             {
-                case PropCategory.AllBiome: return "Авто";
-                case PropCategory.Trees: return "Деревья";
-                case PropCategory.Grass: return "Флора";
-                case PropCategory.Rocks: return "Камни";
-                case PropCategory.Debris: return "Декор";
+                case PropCategory.AllBiome: return Loc.Tr("Auto", "Авто");
+                case PropCategory.Trees: return Loc.Tr("Trees", "Деревья");
+                case PropCategory.Grass: return Loc.Tr("Flora", "Флора");
+                case PropCategory.Rocks: return Loc.Tr("Rocks", "Камни");
+                case PropCategory.Debris: return Loc.Tr("Debris", "Декор");
                 default: return category.ToString();
             }
         }
