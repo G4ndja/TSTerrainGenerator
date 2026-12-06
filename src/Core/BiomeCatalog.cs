@@ -538,10 +538,10 @@ namespace TSTerrainGenerator.Core
                 BiomeId.Desert,
                 "Desert & Dunes",
                 "Desert",
-                "Vast wind-swept golden sand dunes with rare dry-earth hardpan pockets and high sandstone crests (2x2).",
+                "Vast wind-swept golden sand dunes with rare cohesive dry-earth hardpan islands (2x2).",
                 "Пустыня и Барханы",
                 "Пустыня",
-                "Бескрайние золотые песчаные барханы, редкие островки потрескавшейся сухой земли и песчаник на вершинах (2x2).",
+                "Бескрайние золотые песчаные барханы и редкие цельные островки потрескавшейся сухой земли (2x2).",
                 new RgbColor(216, 174, 96),
                 idealTemperature: 0.90f,
                 idealMoisture: 0.12f,
@@ -554,7 +554,7 @@ namespace TSTerrainGenerator.Core
                         "Desert Sand (2x2)",
                         "Песок пустыни (2x2)",
                         BiomeId.Desert,
-                        weight: 0.84f,
+                        weight: 0.88f,
                         minElevationNorm: 0.0f,
                         maxElevationNorm: 1.0f,
                         new RgbColor(222, 182, 102)),
@@ -567,17 +567,7 @@ namespace TSTerrainGenerator.Core
                         weight: 0.12f,
                         minElevationNorm: 0.0f,
                         maxElevationNorm: 0.72f,
-                        new RgbColor(204, 158, 86)),
-                    new SurfaceTile2x2Def(
-                        "ed6a96ab-857f-4ea2-ae2c-490f0da92533",
-                        "Desert stone floor 02",
-                        "Rocky Sandstone (2x2)",
-                        "Каменистый песчаник (2x2)",
-                        BiomeId.Desert,
-                        weight: 0.04f,
-                        minElevationNorm: 0.72f,
-                        maxElevationNorm: 1.0f,
-                        new RgbColor(178, 134, 76))
+                        new RgbColor(204, 158, 86))
                 }),
 
             new BiomeDefinition(
@@ -901,13 +891,8 @@ namespace TSTerrainGenerator.Core
             var tiles = desert.Tiles;
             SurfaceTile2x2Def sandTile = tiles[0]; // Desert Ground 01
             SurfaceTile2x2Def dryEarthTile = tiles.Count > 1 ? tiles[1] : sandTile; // Desert Ground Dry 01
-            SurfaceTile2x2Def sandstoneTile = tiles.Count > 2 ? tiles[2] : sandTile; // Desert stone floor 02
 
             float e = PerlinNoise2D.Clamp01(elevationNorm01);
-
-            // Rare cohesive weathered sandstone caps on the highest desert mesa ridges
-            if (e >= 0.78f && dryPatchField01 <= 0.32f)
-                return sandstoneTile;
 
             // Cohesive low-to-mid-elevation dry cracked earth pans/islands (never speckled into dunes)
             float dryThreshold = 0.655f + e * 0.085f;
@@ -1026,7 +1011,7 @@ namespace TSTerrainGenerator.Core
                     {
                         case BiomeId.Volcanic: return ShoreDarkSlate;
                         case BiomeId.Aberration: return ShoreAberrationStone;
-                        case BiomeId.Desert: return RoadSlopeSandstone;
+                        case BiomeId.Desert: return ShoreSandDamp;
                         default: return microNoise01 < 0.62f ? ShoreRiverRock : ShoreDarkSlate;
                     }
                 }

@@ -1,6 +1,6 @@
 {
   "name": "TSTerrainGenerator",
-  "version_number": "1.0.1",
+  "version_number": "1.0.2",
   "website_url": "https://github.com/G4ndja/TSTerrainGenerator",
   "description": "Vibecoded procedural terrain generator for TaleSpire (up to 512x512 tiles). Builds 11 biomes, rivers, sea coasts, medieval roads, 3D bridges, and biome props with an interactive zoomable map editor. EN/RU UI.",
   "dependencies": [

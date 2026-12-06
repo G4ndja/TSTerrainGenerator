@@ -9,7 +9,7 @@
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     <Optimize>true</Optimize>
     <DebugType>none</DebugType>
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277</MSBuildWarningsAsMessages>
     <TaleSpireManagedDir Condition="'$(TaleSpireManagedDir)' == ''">$(MSBuildProgramFiles32)\Steam\steamapps\common\TaleSpire\TaleSpire_Data\Managed</TaleSpireManagedDir>
     <GaleProfileDir Condition="'$(GaleProfileDir)' == ''">$(APPDATA)\com.kesomannen.gale\talespire\profiles\ModDevMain</GaleProfileDir>

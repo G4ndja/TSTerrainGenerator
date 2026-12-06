@@ -1551,7 +1551,6 @@ namespace TSTerrainGenerator.Core
 
             SurfaceTile2x2Def sandTile = desertTiles[0];
             string dryGuid = BiomeCatalog.ShoreSandDamp.Guid; // Desert Ground Dry 01
-            string sandstoneGuid = desertTiles.Count > 2 ? desertTiles[2].Guid : null;
 
             var visited = new bool[w, d];
             var queue = new Queue<(int x, int z)>(32);
@@ -1569,15 +1568,9 @@ namespace TSTerrainGenerator.Core
                     ref TerrainCell2x2 start = ref result.Cells[gx, gz];
                     if (start.ResolvedBiome != BiomeId.Desert || start.IsWater || start.IsRoad || start.TopTile == null)
                         continue;
-
-                    string targetGuid = start.TopTile.Guid;
-                    bool isDry = string.Equals(targetGuid, dryGuid, StringComparison.OrdinalIgnoreCase);
-                    bool isSandstone = !isDry && sandstoneGuid != null &&
-                                       string.Equals(targetGuid, sandstoneGuid, StringComparison.OrdinalIgnoreCase);
-                    if (!isDry && !isSandstone)
+                    if (!string.Equals(start.TopTile.Guid, dryGuid, StringComparison.OrdinalIgnoreCase))
                         continue;
 
-                    int minIslandCells = isDry ? 5 : 3;
                     comp.Clear();
                     visited[gx, gz] = true;
                     queue.Enqueue((gx, gz));
@@ -1597,7 +1590,7 @@ namespace TSTerrainGenerator.Core
                             ref TerrainCell2x2 nb = ref result.Cells[nx, nz];
                             if (nb.ResolvedBiome != BiomeId.Desert || nb.IsWater || nb.IsRoad || nb.TopTile == null)
                                 continue;
-                            if (!string.Equals(nb.TopTile.Guid, targetGuid, StringComparison.OrdinalIgnoreCase))
+                            if (!string.Equals(nb.TopTile.Guid, dryGuid, StringComparison.OrdinalIgnoreCase))
                                 continue;
 
                             visited[nx, nz] = true;
@@ -1605,7 +1598,7 @@ namespace TSTerrainGenerator.Core
                         }
                     }
 
-                    if (comp.Count < minIslandCells)
+                    if (comp.Count < 5)
                     {
                         for (int i = 0; i < comp.Count; i++)
                         {

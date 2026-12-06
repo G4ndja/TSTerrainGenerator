@@ -13,6 +13,7 @@ $ProjectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Csproj = Join-Path $ProjectRoot "TSTerrainGenerator.csproj"
 $ManifestPath = Join-Path $ProjectRoot "thunderstore\manifest.json"
 $ReadmePath = Join-Path $ProjectRoot "README.md"
+$ChangelogPath = Join-Path $ProjectRoot "CHANGELOG.md"
 $IconPath = Join-Path $ProjectRoot "thunderstore\icon.png"
 $LicensePath = Join-Path $ProjectRoot "LICENSE"
 $NoticesPath = Join-Path $ProjectRoot "THIRD-PARTY-NOTICES.md"
@@ -66,6 +67,9 @@ $archive = [System.IO.Compression.ZipFile]::Open($ZipPath, [System.IO.Compressio
 try {
     [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $ManifestPath, "manifest.json") | Out-Null
     [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $ReadmePath, "README.md") | Out-Null
+    if (Test-Path $ChangelogPath) {
+        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $ChangelogPath, "CHANGELOG.md") | Out-Null
+    }
     [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $IconPath, "icon.png") | Out-Null
     if (Test-Path $LicensePath) {
         [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $LicensePath, "LICENSE") | Out-Null
