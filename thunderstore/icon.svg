@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <!-- Unified TSModding dark midnight-slate background -->
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#19354d"/>
+      <stop offset="100%" stop-color="#0b1622"/>
+    </linearGradient>
+
+    <!-- Warm amber sun accent matching TSCustomLut core -->
+    <radialGradient id="sunGlow" cx="42%" cy="42%" r="58%">
+      <stop offset="0%" stop-color="#ffe29a"/>
+      <stop offset="55%" stop-color="#f39c38"/>
+      <stop offset="100%" stop-color="#c95b1e"/>
+    </radialGradient>
+
+    <!-- Atmospheric sun halo -->
+    <radialGradient id="skyHalo" cx="68%" cy="32%" r="48%">
+      <stop offset="0%" stop-color="#f39c38" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#0d1b29" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Crisp silver-ice lit facets -->
+    <linearGradient id="iceLight" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#edf7ff"/>
+      <stop offset="100%" stop-color="#b9daf0"/>
+    </linearGradient>
+    <linearGradient id="iceShade" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#cce5f7"/>
+      <stop offset="100%" stop-color="#96c3e3"/>
+    </linearGradient>
+
+    <!-- Shaded mountain slate facets -->
+    <linearGradient id="slateMid" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#5d94be"/>
+      <stop offset="100%" stop-color="#2c557a"/>
+    </linearGradient>
+    <linearGradient id="slateDeep" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3a6a91"/>
+      <stop offset="100%" stop-color="#1c3a56"/>
+    </linearGradient>
+
+    <!-- Signature sky-cyan river matching TSDynamicWeatherEffects -->
+    <linearGradient id="riverGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#8be2ff"/>
+      <stop offset="50%" stop-color="#4ebae9"/>
+      <stop offset="100%" stop-color="#2d8dc2"/>
+    </linearGradient>
+    <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#8ec5eb"/>
+      <stop offset="50%" stop-color="#4e82ac"/>
+      <stop offset="100%" stop-color="#2c5377"/>
+    </linearGradient>
+    <linearGradient id="slabTop" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2b557a"/>
+      <stop offset="100%" stop-color="#163048"/>
+    </linearGradient>
+    <linearGradient id="slabLeft" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#4e84af"/>
+      <stop offset="100%" stop-color="#294d6e"/>
+    </linearGradient>
+    <linearGradient id="slabRight" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#234665"/>
+      <stop offset="100%" stop-color="#12273c"/>
+    </linearGradient>
+
+    <clipPath id="emblemClip">
+      <circle cx="128" cy="128" r="87"/>
+    </clipPath>
+    <clipPath id="slabTopClip">
+      <polygon points="34,162 128,139 222,162 128,204"/>
+    </clipPath>
+  </defs>
+
+  <!-- Full-bleed dark slate background -->
+  <rect width="256" height="256" fill="url(#bg)"/>
+
+  <!-- Subtle outer housing ring matching TSCustomLut -->
+  <circle cx="128" cy="128" r="98" fill="none" stroke="url(#ringGrad)" stroke-width="5" opacity="0.9"/>
+  <circle cx="128" cy="128" r="87" fill="#0c1926" stroke="#2c4a66" stroke-width="2"/>
+
+  <!-- Clipped terrain emblem -->
+  <g clip-path="url(#emblemClip)">
+    <rect x="36" y="36" width="184" height="184" fill="url(#skyHalo)"/>
+
+    <!-- Warm glowing sun -->
+    <circle cx="168" cy="84" r="21" fill="url(#sunGlow)"/>
+    <circle cx="161" cy="77" r="5.5" fill="#fff6d6" opacity="0.65"/>
+
+    <!-- Secondary right mountain peak -->
+    <polygon points="154,84 106,160 154,160" fill="url(#iceShade)"/>
+    <polygon points="154,84 218,162 154,160" fill="url(#slateDeep)"/>
+    <!-- Secondary snow cap split cleanly on ridge -->
+    <polygon points="154,84 134,116 146,112 154,121" fill="#e9f5ff"/>
+    <polygon points="154,84 176,117 164,113 154,121" fill="#a8d0ea"/>
+
+    <!-- Hero left mountain peak -->
+    <polygon points="102,62 36,162 102,162" fill="url(#iceLight)"/>
+    <polygon points="102,62 162,158 102,162" fill="url(#slateMid)"/>
+    <!-- Crisp sunlit/shaded two-tone snow cap (no harsh vertical bar) -->
+    <polygon points="102,62 74,105 89,98 102,111" fill="#f7fcff"/>
+    <polygon points="102,62 126,101 114,96 102,111" fill="#cfe6f7"/>
+
+    <!-- Isometric 2x2 tabletop terrain slab top -->
+    <polygon points="34,162 128,139 222,162 128,204" fill="url(#slabTop)"/>
+
+    <!-- Subtle 2x2 tabletop grid lines -->
+    <g clip-path="url(#slabTopClip)" stroke="#8ec5eb" stroke-width="2" opacity="0.42">
+      <line x1="81" y1="150.5" x2="175" y2="183"/>
+      <line x1="175" y1="150.5" x2="81" y2="183"/>
+    </g>
+
+    <!-- Winding sky-cyan river tapering naturally from valley saddle to slab front -->
+    <g clip-path="url(#slabTopClip)">
+      <path d="M 135,139 C 127,146 143,157 125,168 C 108,178 122,191 108,206 L 136,206 C 149,191 135,179 151,168 C 166,157 146,147 143,139 Z"
+            fill="url(#riverGrad)" stroke="#0c1926" stroke-width="2.5" stroke-linejoin="round"/>
+      <!-- Soft water sheen line -->
+      <path d="M 139,142 C 134,148 147,158 134,169 C 122,179 133,190 123,202"
+            fill="none" stroke="#d9f6ff" stroke-width="2" stroke-linecap="round" opacity="0.65"/>
+    </g>
+
+    <!-- Isometric slab beveled front thickness -->
+    <polygon points="34,162 128,204 128,220 34,178" fill="url(#slabLeft)"/>
+    <polygon points="222,162 128,204 128,220 222,178" fill="url(#slabRight)"/>
+
+    <!-- Crisp geometric silhouettes & slab edge highlight -->
+    <polyline points="36,162 102,62 148,144" fill="none" stroke="#0c1926" stroke-width="3.8" stroke-linejoin="round" stroke-linecap="round"/>
+    <polyline points="131,115 154,84 218,162" fill="none" stroke="#0c1926" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/>
+    <polyline points="34,162 128,204 222,162" fill="none" stroke="#8ec5eb" stroke-width="2.5" opacity="0.85"/>
+    <line x1="128" y1="204" x2="128" y2="220" stroke="#0c1926" stroke-width="2.5"/>
+  </g>
+
+  <!-- Crisp inner bevel ring matching TSCustomLut -->
+  <circle cx="128" cy="128" r="87" fill="none" stroke="#0c1926" stroke-width="4"/>
+</svg>

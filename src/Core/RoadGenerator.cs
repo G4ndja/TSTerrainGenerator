@@ -214,6 +214,9 @@ namespace TSTerrainGenerator.Core
             if (!wantsAuto && !hasManualEdits)
                 return net;
 
+            // Compute exact 8-way distance to water ONCE via 2-pass Chamfer sweep and share between pathfinding & shoulder grading
+            var waterDist = ComputeDistanceToMask8(waterMask, w, d, 999f, out bool anyWaterOnMap);
+
             // Step 1: Run 8-way obstacle-avoiding A* pathfinding for procedural auto-roads
             var centerline = new bool[w, d];
             if (wantsAuto)
@@ -223,6 +226,8 @@ namespace TSTerrainGenerator.Core
                     combinedNormalizedHeight,
                     net.FinalStepFloat,
                     waterMask,
+                    waterDist,
+                    anyWaterOnMap,
                     centerline,
                     w,
                     d);
@@ -271,7 +276,7 @@ namespace TSTerrainGenerator.Core
                 return net;
 
             // Step 4: Unified transverse leveling, longitudinal cut/embankment terraforming & lateral slope grading
-            ApplyRoadElevationAndShoulders(settings, net, waterMask, w, d);
+            ApplyRoadElevationAndShoulders(settings, net, waterMask, waterDist, anyWaterOnMap, w, d);
 
             return net;
         }
@@ -287,6 +292,8 @@ namespace TSTerrainGenerator.Core
             float[,] normHeight,
             float[,] stepField,
             bool[,] waterMask,
+            float[,] waterDist,
+            bool anyWaterOnMap,
             bool[,] centerline,
             int w,
             int d)
@@ -311,57 +318,9 @@ namespace TSTerrainGenerator.Core
             }
             float span = Math.Max(1.0f, maxStep - minStep);
 
-            // Compute exact 8-way Euclidean distance from EVERY cell to the nearest water cell.
             // Procedural roads are strictly forbidden closer than 5 full 2x2 tiles (outer road edge -> water edge),
             // except along clean straight 90-degree bridge portals across narrow rivers/streams!
             int total = w * d;
-            var waterDist = new float[w, d];
-            var distHeap = new MinHeap(Math.Min(4096, total));
-            bool anyWaterOnMap = false;
-
-            for (int gz = 0; gz < d; gz++)
-            {
-                for (int gx = 0; gx < w; gx++)
-                {
-                    if (waterMask[gx, gz])
-                    {
-                        waterDist[gx, gz] = 0f;
-                        distHeap.Push(gz * w + gx, 0f);
-                        anyWaterOnMap = true;
-                    }
-                    else
-                    {
-                        waterDist[gx, gz] = 999f;
-                    }
-                }
-            }
-
-            if (anyWaterOnMap)
-            {
-                while (distHeap.Count > 0)
-                {
-                    int cur = distHeap.Pop(out float curDist);
-                    int cx = cur % w;
-                    int cz = cur / w;
-                    if (curDist > waterDist[cx, cz] + 1e-4f)
-                        continue;
-
-                    for (int dir = 0; dir < 8; dir++)
-                    {
-                        int nx = cx + Dir8Dx[dir];
-                        int nz = cz + Dir8Dz[dir];
-                        if ((uint)nx >= (uint)w || (uint)nz >= (uint)d)
-                            continue;
-
-                        float nextDist = curDist + Dir8StepLen[dir];
-                        if (nextDist + 1e-4f < waterDist[nx, nz])
-                        {
-                            waterDist[nx, nz] = nextDist;
-                            distHeap.Push(nz * w + nx, nextDist);
-                        }
-                    }
-                }
-            }
 
             int roadW = Math.Clamp(settings.RoadWidthCells, 1, 3);
             float widthPad = roadW == 1 ? 0.15f : 1.45f; // Accounts for ExpandCenterlineToWidth so outer road edge stays >= 5 tiles from water!
@@ -983,36 +942,36 @@ namespace TSTerrainGenerator.Core
                 return;
 
             var rawRev = new List<GridPoint>(w + d);
-            var lockedRev = new List<bool>(w + d);
+            var usedPortalRev = new List<bool>(w + d);
             int curNode = endTraceIdx;
             int guard = w * d + 4;
             while (curNode >= 0 && guard-- > 0)
             {
-                bool usedPortal = viaPortal[curNode];
                 rawRev.Add(new GridPoint(curNode % w, curNode / w));
-                lockedRev.Add(usedPortal);
+                usedPortalRev.Add(viaPortal[curNode]);
 
                 if (curNode == startIdx)
                     break;
 
-                int prevNode = cameFrom[curNode];
-                if (usedPortal && prevNode >= 0 && lockedRev.Count > 0)
-                {
-                    // Lock both ends of a straight bridge portal so curve fairing never bends a bridge or its 5-tile approaches!
-                    curNode = prevNode;
-                    rawRev.Add(new GridPoint(curNode % w, curNode / w));
-                    lockedRev.Add(true);
-                    if (curNode == startIdx)
-                        break;
-                    curNode = cameFrom[curNode];
-                }
-                else
-                {
-                    curNode = prevNode;
-                }
+                curNode = cameFrom[curNode];
             }
             rawRev.Reverse();
-            lockedRev.Reverse();
+            usedPortalRev.Reverse();
+
+            // Lock BOTH endpoints of every bridge portal (including back-to-back chained portals!)
+            // so curve fairing never bends a bridge or its 5-tile approaches.
+            var lockedRev = new List<bool>(rawRev.Count);
+            for (int i = 0; i < rawRev.Count; i++)
+                lockedRev.Add(false);
+            for (int i = 0; i < rawRev.Count; i++)
+            {
+                if (usedPortalRev[i])
+                {
+                    lockedRev[i] = true;
+                    if (i > 0)
+                        lockedRev[i - 1] = true;
+                }
+            }
 
             // Obstacle-safe curve fairing: rounds stiff 90/45-degree A* grid corners into graceful bends
             // while NEVER entering the 5-tile water exclusion buffer and NEVER bending straight bridge portals!
@@ -1336,62 +1295,18 @@ namespace TSTerrainGenerator.Core
             TerrainGenSettings settings,
             RoadNetworkResult net,
             bool[,] waterMask,
+            float[,] waterDist,
+            bool anyWater,
             int w,
             int d)
         {
             var origStep = (float[,])net.FinalStepFloat.Clone();
             var roadCells = new List<GridPoint>(net.RoadCellCount);
             var inwardDist = new float[w, d];
-            var waterDist = new float[w, d];
-            var heap = new MinHeap(Math.Min(4096, w * d));
+            var heap = new MinHeap(Math.Min(4096, Math.Max(64, net.RoadCellCount * 4)));
             bool hasNonRoad = false;
-            bool anyWater = false;
 
-            for (int gz = 0; gz < d; gz++)
-            {
-                for (int gx = 0; gx < w; gx++)
-                {
-                    if (waterMask[gx, gz])
-                    {
-                        waterDist[gx, gz] = 0f;
-                        heap.Push(gz * w + gx, 0f);
-                        anyWater = true;
-                    }
-                    else
-                    {
-                        waterDist[gx, gz] = 999f;
-                    }
-                }
-            }
-
-            if (anyWater)
-            {
-                while (heap.Count > 0)
-                {
-                    int cur = heap.Pop(out float curWDist);
-                    int cx = cur % w;
-                    int cz = cur / w;
-                    if (curWDist > waterDist[cx, cz] + 1e-4f)
-                        continue;
-
-                    for (int dir = 0; dir < 8; dir++)
-                    {
-                        int nx = cx + Dir8Dx[dir];
-                        int nz = cz + Dir8Dz[dir];
-                        if ((uint)nx >= (uint)w || (uint)nz >= (uint)d)
-                            continue;
-                        float nextWDist = curWDist + Dir8StepLen[dir];
-                        if (nextWDist + 1e-4f < waterDist[nx, nz])
-                        {
-                            waterDist[nx, nz] = nextWDist;
-                            heap.Push(nz * w + nx, nextWDist);
-                        }
-                    }
-                }
-                heap.Clear();
-            }
-
-            // 1. Compute inward distance from lateral road boundaries (ignoring map outer border so border-touching roads stay centered)
+            // 1. Compute inward distance from lateral road boundaries via exact 2-pass Chamfer sweep (zero heap allocations)
             for (int gz = 0; gz < d; gz++)
             {
                 for (int gx = 0; gx < w; gx++)
@@ -1405,7 +1320,6 @@ namespace TSTerrainGenerator.Core
                     {
                         hasNonRoad = true;
                         inwardDist[gx, gz] = 0f;
-                        heap.Push(gz * w + gx, 0f);
                     }
                 }
             }
@@ -1415,31 +1329,7 @@ namespace TSTerrainGenerator.Core
 
             if (hasNonRoad)
             {
-                while (heap.Count > 0)
-                {
-                    int cur = heap.Pop(out float curDist);
-                    int cx = cur % w;
-                    int cz = cur / w;
-                    if (curDist > inwardDist[cx, cz] + 1e-4f)
-                        continue;
-
-                    for (int dir = 0; dir < 8; dir++)
-                    {
-                        int nx = cx + Dir8Dx[dir];
-                        int nz = cz + Dir8Dz[dir];
-                        if ((uint)nx >= (uint)w || (uint)nz >= (uint)d)
-                            continue;
-                        if (!net.IsRoad[nx, nz])
-                            continue;
-
-                        float nextDist = curDist + Dir8StepLen[dir];
-                        if (nextDist + 1e-4f < inwardDist[nx, nz])
-                        {
-                            inwardDist[nx, nz] = nextDist;
-                            heap.Push(nz * w + nx, nextDist);
-                        }
-                    }
-                }
+                RunChamferSweep8(inwardDist, w, d, 999f);
             }
             else
             {
@@ -1458,13 +1348,13 @@ namespace TSTerrainGenerator.Core
             {
                 var p = roadCells[i];
                 sortedByInward[i] = p;
-                // Deterministic tie-breaker keeps peeling symmetric
-                keys[i] = inwardDist[p.X, p.Z] + ((p.X * 73856093 ^ p.Z * 19349663) & 0xFFFF) * 1e-7f;
+                // Deterministic tie-breaker well above float ULP (and far below Chamfer step differences) keeps peeling symmetric
+                keys[i] = inwardDist[p.X, p.Z] + (((p.X * 73856093 ^ p.Z * 19349663) & 0xFFFF) / 65536f) * 1e-4f;
             }
             Array.Sort(keys, sortedByInward);
 
             bool peeledAny = true;
-            int maxPeelPasses = 24;
+            int maxPeelPasses = Math.Max(24, w + d);
             while (peeledAny && maxPeelPasses-- > 0)
             {
                 peeledAny = false;
@@ -2062,8 +1952,8 @@ namespace TSTerrainGenerator.Core
                 for (int dir = 0; dir < 8; dir++)
                 {
                     int nx = gx + Dir8Dx[dir];
-                    int nz = czSafe(gz + Dir8Dz[dir], d);
-                    if ((uint)nx >= (uint)w || (uint)(gz + Dir8Dz[dir]) >= (uint)d)
+                    int nz = gz + Dir8Dz[dir];
+                    if ((uint)nx >= (uint)w || (uint)nz >= (uint)d)
                         continue;
                     if (waterMask[nx, nz])
                         continue;
@@ -2103,7 +1993,101 @@ namespace TSTerrainGenerator.Core
             }
         }
 
-        private static int czSafe(int val, int d) => val < 0 ? 0 : (val >= d ? d - 1 : val);
+        private static float[,] ComputeDistanceToMask8(bool[,] seedMask, int w, int d, float maxDist, out bool anySeed)
+        {
+            var dist = new float[w, d];
+            anySeed = false;
+
+            for (int gz = 0; gz < d; gz++)
+            {
+                for (int gx = 0; gx < w; gx++)
+                {
+                    if (seedMask[gx, gz])
+                    {
+                        dist[gx, gz] = 0f;
+                        anySeed = true;
+                    }
+                    else
+                    {
+                        dist[gx, gz] = maxDist;
+                    }
+                }
+            }
+
+            if (anySeed)
+                RunChamferSweep8(dist, w, d, maxDist);
+
+            return dist;
+        }
+
+        private static void RunChamferSweep8(float[,] dist, int w, int d, float maxDist)
+        {
+            const float Diag = 1.41421356f;
+
+            for (int gz = 0; gz < d; gz++)
+            {
+                for (int gx = 0; gx < w; gx++)
+                {
+                    float v = dist[gx, gz];
+                    if (v <= 0f) continue;
+
+                    if (gx > 0)
+                    {
+                        float c = dist[gx - 1, gz] + 1f;
+                        if (c < v) v = c;
+                    }
+                    if (gz > 0)
+                    {
+                        float c = dist[gx, gz - 1] + 1f;
+                        if (c < v) v = c;
+                        if (gx > 0)
+                        {
+                            float cd = dist[gx - 1, gz - 1] + Diag;
+                            if (cd < v) v = cd;
+                        }
+                        if (gx + 1 < w)
+                        {
+                            float cd = dist[gx + 1, gz - 1] + Diag;
+                            if (cd < v) v = cd;
+                        }
+                    }
+                    if (v > maxDist) v = maxDist;
+                    dist[gx, gz] = v;
+                }
+            }
+
+            for (int gz = d - 1; gz >= 0; gz--)
+            {
+                for (int gx = w - 1; gx >= 0; gx--)
+                {
+                    float v = dist[gx, gz];
+                    if (v <= 0f) continue;
+
+                    if (gx + 1 < w)
+                    {
+                        float c = dist[gx + 1, gz] + 1f;
+                        if (c < v) v = c;
+                    }
+                    if (gz + 1 < d)
+                    {
+                        float c = dist[gx, gz + 1] + 1f;
+                        if (c < v) v = c;
+                        if (gx + 1 < w)
+                        {
+                            float cd = dist[gx + 1, gz + 1] + Diag;
+                            if (cd < v) v = cd;
+                        }
+                        if (gx > 0)
+                        {
+                            float cd = dist[gx - 1, gz + 1] + Diag;
+                            if (cd < v) v = cd;
+                        }
+                    }
+                    if (v > maxDist) v = maxDist;
+                    dist[gx, gz] = v;
+                }
+            }
+        }
 
         private static float EvaluateProjectedSpineHeight(
             int gx,

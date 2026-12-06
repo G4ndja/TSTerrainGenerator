@@ -835,14 +835,22 @@ namespace TSTerrainGenerator.Core
         {
             int minDim = Math.Min(w, d);
             int desiredLakes = minDim < 36 ? 1 : (minDim < 76 ? 2 : 3);
-            float baseRadius = PerlinNoise2D.Clamp(minDim * 0.135f, 3.0f, 11.5f);
+            float minBaseRadius = Math.Min(3.0f, Math.Max(1.2f, minDim * 0.35f));
+            float baseRadius = PerlinNoise2D.Clamp(minDim * 0.135f, minBaseRadius, 11.5f);
 
-            int marginX = Math.Clamp((int)Math.Ceiling(baseRadius + 3f), 2, Math.Max(2, w / 3));
-            int marginZ = Math.Clamp((int)Math.Ceiling(baseRadius + 3f), 2, Math.Max(2, d / 3));
+            int minMarginX = w <= 5 ? 1 : 2;
+            int minMarginZ = d <= 5 ? 1 : 2;
+            int maxMarginX = Math.Max(minMarginX, (w - 1) / 3);
+            int maxMarginZ = Math.Max(minMarginZ, (d - 1) / 3);
+            int marginX = Math.Clamp((int)Math.Ceiling(baseRadius + 3f), minMarginX, maxMarginX);
+            int marginZ = Math.Clamp((int)Math.Ceiling(baseRadius + 3f), minMarginZ, maxMarginZ);
             float minLakeSeparation = minDim * 0.36f;
+            int searchStride = Math.Max(1, minDim / 36);
 
             var lakeShapeNoise = new PerlinNoise2D(settings.Seed ^ 0x6C1E49B3);
             var lakes = new List<LakeBasin>(desiredLakes);
+            var rawMask = new bool[w, d];
+            var cleanMask = new bool[w, d];
 
             for (int k = 0; k < desiredLakes; k++)
             {
@@ -850,9 +858,9 @@ namespace TSTerrainGenerator.Core
                 int bestCx = -1;
                 int bestCz = -1;
 
-                for (int gz = marginZ; gz < d - marginZ; gz++)
+                for (int gz = marginZ; gz < d - marginZ; gz += searchStride)
                 {
-                    for (int gx = marginX; gx < w - marginX; gx++)
+                    for (int gx = marginX; gx < w - marginX; gx += searchStride)
                     {
                         if (hydro.IsWater[gx, gz] || hydro.ForcedDry[gx, gz])
                             continue;
@@ -885,7 +893,8 @@ namespace TSTerrainGenerator.Core
                     break;
 
                 float radiusScale = k == 0 ? 1.08f : (k == 1 ? 0.86f : 0.74f);
-                float r = Math.Max(2.6f, baseRadius * radiusScale);
+                float minR = Math.Min(2.6f, Math.Max(1.1f, minDim * 0.32f));
+                float r = Math.Max(minR, baseRadius * radiusScale);
                 int boundR = (int)Math.Ceiling(r * 1.65f);
 
                 int lx0 = Math.Max(1, bestCx - boundR);
@@ -896,13 +905,14 @@ namespace TSTerrainGenerator.Core
                 float centerMacro = macroStep[bestCx, bestCz];
                 float maxBasinRim = centerMacro + Math.Max(2.0f, settings.MaxElevationSteps * 0.25f);
 
-                var rawMask = new bool[w, d];
                 var candidateHeights = new List<float>(128);
 
                 for (int gz = lz0; gz <= lz1; gz++)
                 {
                     for (int gx = lx0; gx <= lx1; gx++)
                     {
+                        rawMask[gx, gz] = false;
+                        cleanMask[gx, gz] = false;
                         if (hydro.ForcedDry[gx, gz])
                             continue;
 
@@ -922,11 +932,15 @@ namespace TSTerrainGenerator.Core
                     }
                 }
 
-                if (candidateHeights.Count < 4)
+                int minLakeCells = Math.Min(4, Math.Max(2, minDim - 1));
+                if (candidateHeights.Count < minLakeCells)
+                {
+                    ClearMaskBox(rawMask, lx0, lx1, lz0, lz1);
                     continue;
+                }
 
                 // Keep only the main 4-connected component containing (bestCx, bestCz) and fill 1-cell interior holes
-                var cleanMask = ExtractConnectedLakeAndFillPinhole(rawMask, bestCx, bestCz, lx0, lx1, lz0, lz1, hydro.ForcedDry, w, d);
+                ExtractConnectedLakeAndFillPinholeInto(rawMask, cleanMask, bestCx, bestCz, lx0, lx1, lz0, lz1, hydro.ForcedDry, w, d);
                 candidateHeights.Sort();
                 float lowP20 = candidateHeights[Math.Clamp((int)(candidateHeights.Count * 0.18f), 0, candidateHeights.Count - 1)];
                 int lakeStep = Math.Max(minFloorStep, (int)Math.Round(lowP20 - 0.85f));
@@ -968,6 +982,9 @@ namespace TSTerrainGenerator.Core
                         }
                     }
                 }
+
+                ClearMaskBox(rawMask, lx0, lx1, lz0, lz1);
+                ClearMaskBox(cleanMask, lx0, lx1, lz0, lz1);
 
                 if (basin.Cells.Count > 0)
                     lakes.Add(basin);
@@ -1154,8 +1171,10 @@ namespace TSTerrainGenerator.Core
             int inlandSpan = (lakeSide == BorderSide.South || lakeSide == BorderSide.North) ? d : w;
             int alongSpan = (lakeSide == BorderSide.South || lakeSide == BorderSide.North) ? w : d;
             float warpScale = 24f; // Isotropic cell scale -> cropping/extending board never stretches bays!
-            float targetLakeDepthCells = PerlinNoise2D.Clamp(inlandSpan * 0.26f, 6f, 40f);
-            float shelfWidthCells = PerlinNoise2D.Clamp(inlandSpan * 0.22f, 8f, 34f);
+            float maxDepthForSpan = Math.Max(1.2f, (inlandSpan - 1) * 0.42f);
+            float minDepthForSpan = Math.Min(6f, Math.Max(1.0f, (inlandSpan - 1) * 0.20f));
+            float targetLakeDepthCells = PerlinNoise2D.Clamp(inlandSpan * 0.26f, minDepthForSpan, Math.Min(40f, maxDepthForSpan));
+            float shelfWidthCells = PerlinNoise2D.Clamp(inlandSpan * 0.22f, Math.Min(8f, Math.Max(1.5f, inlandSpan * 0.22f)), 34f);
             float bayCenterAlong = 0.38f + PerlinNoise2D.Hash01(settings.Seed, 17, 29, 701) * 0.24f; // 0.38..0.62
 
             // Sample border elevation to pick a low, natural basin level for the Great Lake
@@ -1196,7 +1215,9 @@ namespace TSTerrainGenerator.Core
 
                     float macroWave = (bayNoise.SampleWarpedFbm01(gx, gz, warpScale, 3, 0.5f, 2.0f, 0.45f) - 0.5f) * (targetLakeDepthCells * 0.52f);
                     float coveWave = (detailNoise.SampleFbm01(gx + 31f, gz + 17f, 10f, 2, 0.5f, 2.0f) - 0.5f) * (targetLakeDepthCells * 0.22f);
-                    float reachCells = Math.Max(3.5f, (targetLakeDepthCells + macroWave + coveWave) * bayArch);
+                    float minReach = Math.Min(3.5f, Math.Max(0.8f, targetLakeDepthCells * 0.65f));
+                    float maxReach = Math.Max(minReach, (inlandSpan - 1) * 0.52f);
+                    float reachCells = PerlinNoise2D.Clamp((targetLakeDepthCells + macroWave + coveWave) * bayArch, minReach, maxReach);
 
                     // Gently grade coastal basin shelf down toward lakeStep in isotropic cell distance
                     float shelfEndCells = reachCells + shelfWidthCells;
@@ -1214,7 +1235,8 @@ namespace TSTerrainGenerator.Core
                     float relHigh = settings.MaxElevationSteps > 0
                         ? PerlinNoise2D.Clamp01((macroStep[gx, gz] - lakeStep) / Math.Max(2f, settings.MaxElevationSteps * 0.65f))
                         : 0f;
-                    float effectiveReachCells = Math.Max(2.5f, reachCells - relHigh * (targetLakeDepthCells * 0.20f));
+                    float minEffReach = Math.Min(2.5f, minReach * 0.8f);
+                    float effectiveReachCells = Math.Max(minEffReach, reachCells - relHigh * (targetLakeDepthCells * 0.20f));
 
                     if (inlandCells <= effectiveReachCells)
                     {
@@ -1315,8 +1337,10 @@ namespace TSTerrainGenerator.Core
             // Isotropic world-cell scales so narrowing or lengthening a board crops/extends the coast instead of stretching it!
             const float macroScale = 30f;
             const float detailScale = 11f;
-            float baseSeaDepthCells = PerlinNoise2D.Clamp(inlandSpan * 0.28f, 6f, 44f);
-            float coastalBeltCells = PerlinNoise2D.Clamp(inlandSpan * 0.28f, 10f, 42f);
+            float maxSeaDepthForSpan = Math.Max(1.3f, (inlandSpan - 1) * 0.44f);
+            float minSeaDepthForSpan = Math.Min(6f, Math.Max(1.0f, (inlandSpan - 1) * 0.22f));
+            float baseSeaDepthCells = PerlinNoise2D.Clamp(inlandSpan * 0.28f, minSeaDepthForSpan, Math.Min(44f, maxSeaDepthForSpan));
+            float coastalBeltCells = PerlinNoise2D.Clamp(inlandSpan * 0.28f, Math.Min(10f, Math.Max(1.5f, inlandSpan * 0.28f)), 42f);
 
             int seaStep = settings.EnableWaterLevel
                 ? settings.WaterLevelStep
@@ -1342,17 +1366,20 @@ namespace TSTerrainGenerator.Core
                     float coveWave = (coastDetailNoise.SampleFbm01(gx + 47f, gz + 83f, detailScale, 2, 0.5f, 2.0f) - 0.5f) * (baseSeaDepthCells * 0.20f);
                     float harmonic = (float)Math.Sin((alongCells / 44.0) * Math.PI * 2.0 + (settings.Seed & 7) * 0.7) * (baseSeaDepthCells * 0.14f);
 
+                    float maxCoast = Math.Min((inlandSpan - 1) * 0.52f, baseSeaDepthCells * 1.48f);
+                    float minCoast = Math.Min(maxCoast, Math.Max(Math.Min(4f, minSeaDepthForSpan * 0.75f), baseSeaDepthCells * 0.52f));
                     float baseCoastCells = PerlinNoise2D.Clamp(
                         baseSeaDepthCells + capeWave + coveWave + harmonic,
-                        Math.Max(4f, baseSeaDepthCells * 0.52f),
-                        Math.Min(inlandSpan * 0.48f, baseSeaDepthCells * 1.48f));
+                        minCoast,
+                        maxCoast);
 
                     // Prominent inland mountain ridges jut seaward slightly as dramatic rocky headlands
                     float ridgeRel = settings.MaxElevationSteps > 0
                         ? PerlinNoise2D.Clamp01(macroStep[gx, gz] / Math.Max(1f, settings.MaxElevationSteps))
                         : 0f;
                     float headlandPushCells = ridgeRel > 0.68f ? (ridgeRel - 0.68f) * (baseSeaDepthCells * 0.45f) : 0f;
-                    float coastLineCells = Math.Max(3.5f, baseCoastCells - headlandPushCells);
+                    float minCoastLine = Math.Min(3.5f, minCoast);
+                    float coastLineCells = Math.Max(minCoastLine, baseCoastCells - headlandPushCells);
 
                     // Continental coastal plain envelope: smoothly grades terrain over a wide coastal belt down to sea level
                     float beltEndCells = coastLineCells + coastalBeltCells;
@@ -1696,10 +1723,10 @@ namespace TSTerrainGenerator.Core
                 int cz = path[i].Z;
                 int wStep = steps[i];
 
-                // Subtle organic width breathing on wide rivers (e.g. width 3..4 occasionally widens on bends)
+                // Subtle organic width breathing on wide rivers (e.g. width 3->4 or 4->5 occasionally widens on bends)
                 int localW = width;
                 if (width >= 3 && PerlinNoise2D.Hash01(seed, cx, cz, 409) < 0.18f)
-                    localW = Math.Min(4, width + 1);
+                    localW = Math.Min(5, width + 1);
 
                 StampDiskCell(hydro, cx, cz, localW, wStep, kind, preserveLakes: true, stepLookupOut, seed, i, w, d);
             }
@@ -1724,6 +1751,7 @@ namespace TSTerrainGenerator.Core
 
             int minDx, maxDx, minDz, maxDz;
             float maxDistSq;
+            float centerOffset = 0f;
 
             if (width <= 1)
             {
@@ -1740,21 +1768,31 @@ namespace TSTerrainGenerator.Core
                 minDx = -1; maxDx = 1; minDz = -1; maxDz = 1;
                 maxDistSq = 2.1f;
             }
+            else if (width == 4)
+            {
+                // Symmetric rounded 4x4 footprint centered at (+0.5, +0.5): 12 cells (omits only the 4 outer corners)
+                minDx = -1; maxDx = 2; minDz = -1; maxDz = 2;
+                centerOffset = 0.5f;
+                maxDistSq = 3.6f;
+            }
             else
             {
-                minDx = -1; maxDx = 2; minDz = -1; maxDz = 2;
-                maxDistSq = 3.2f;
+                // Rounded 5x5 footprint centered at (0, 0): 21 cells (omits only the 4 outer corners at distSq=8)
+                minDx = -2; maxDx = 2; minDz = -2; maxDz = 2;
+                maxDistSq = 5.2f;
             }
 
             for (int dz = minDz; dz <= maxDz; dz++)
             {
                 int nz = cz + dz;
                 if ((uint)nz >= (uint)d) continue;
+                float cdz = dz - centerOffset;
                 for (int dx = minDx; dx <= maxDx; dx++)
                 {
                     int nx = cx + dx;
                     if ((uint)nx >= (uint)w) continue;
-                    if (dx * dx + dz * dz > maxDistSq) continue;
+                    float cdx = dx - centerOffset;
+                    if (cdx * cdx + cdz * cdz > maxDistSq) continue;
                     if (hydro.ForcedDry[nx, nz]) continue;
 
                     if (preserveLakes && hydro.IsWater[nx, nz] &&
@@ -1956,18 +1994,35 @@ namespace TSTerrainGenerator.Core
                     GridPt endA = RunComponentBfs(comp, endB, distB, w, d, out int maxDistFromB);
                     _ = RunComponentBfs(comp, endA, distA, w, d, out int maxDistFromA);
 
-                    // Orient so endA is upstream (higher) and endB is downstream (lower / water contact)
+                    // Orient so endA is upstream (higher) and endB is downstream (lower / water contact).
+                    // If a painted T-branch touches an existing water body strictly in the interior of the component,
+                    // grade ALL branches monotonically downhill into contactPt!
                     float rawEndA = Math.Max(0f, macroStep[endA.X, endA.Z] - (hasRiverCell ? 1.5f : 1.0f));
                     float rawEndB = Math.Max(0f, macroStep[endB.X, endB.Z] - (hasRiverCell ? 1.5f : 1.0f));
                     if (hasContact)
                     {
                         int dContactToB = distB[contactPt.X, contactPt.Z];
                         int dContactToA = distA[contactPt.X, contactPt.Z];
-                        if (dContactToA < dContactToB)
+                        if (dContactToA > 1 && dContactToB > 1)
                         {
-                            SwapChannelEnds(comp, ref endA, ref endB, ref rawEndA, ref rawEndB, distA, distB, ref maxDistFromA, ref maxDistFromB);
+                            GridPt farthest = RunComponentBfs(comp, contactPt, distB, w, d, out int maxDistFromContact);
+                            for (int i = 0; i < comp.Count; i++)
+                            {
+                                var p = comp[i];
+                                distA[p.X, p.Z] = maxDistFromContact - distB[p.X, p.Z];
+                            }
+                            maxDistFromA = maxDistFromContact;
+                            rawEndA = Math.Max(0f, macroStep[farthest.X, farthest.Z] - (hasRiverCell ? 1.5f : 1.0f));
+                            rawEndB = Math.Min(Math.Max(0f, macroStep[contactPt.X, contactPt.Z] - (hasRiverCell ? 1.5f : 1.0f)), minContactWater);
                         }
-                        rawEndB = Math.Min(rawEndB, minContactWater);
+                        else
+                        {
+                            if (dContactToA < dContactToB)
+                            {
+                                SwapChannelEnds(comp, ref endA, ref endB, ref rawEndA, ref rawEndB, distA, distB, ref maxDistFromA, ref maxDistFromB);
+                            }
+                            rawEndB = Math.Min(rawEndB, minContactWater);
+                        }
                     }
                     else if (rawEndA < rawEndB)
                     {
@@ -1980,7 +2035,7 @@ namespace TSTerrainGenerator.Core
                     if (hasContact)
                         downstreamStep = Math.Min(downstreamStep, minContactWater);
 
-                    float maxDrop = hasRiverCell ? 2.0f : 4.0f;
+                    float maxDrop = Math.Max(hasRiverCell ? 2.0f : 4.0f, maxDistFromA * 0.20f);
                     float upstreamStep = Math.Max(downstreamStep, Math.Min(rawEndA, downstreamStep + maxDrop));
 
                     int bucketCount = Math.Max(1, maxDistFromA + 1);
@@ -2265,14 +2320,17 @@ namespace TSTerrainGenerator.Core
                 float bNoise = bankNoise.SampleFbm01(gx, gz, 9.0f, 2, 0.5f, 2.0f);
                 float effRadius = baseRadius * (0.86f + bNoise * 0.28f);
 
-                // 1. Prevent water from protruding as a raised wall above lower adjacent dry land
-                if (dist <= 2.5f && orig < wStep)
+                // 1. Prevent water from protruding as a raised wall above lower adjacent dry land,
+                //    and lift WaterErase (ForcedDry) patches inside seas/lakes so they never leave sunken dry pits.
+                if (hydro.ForcedDry[gx, gz] && orig < wStep)
+                {
+                    orig = settings.EnableWaterLevel ? wStep + 0.6f : wStep;
+                    hydro.StepFloat[gx, gz] = orig;
+                }
+                else if (dist <= 2.5f && orig < wStep)
                 {
                     float liftT = PerlinNoise2D.Clamp01((2.5f - dist) / 1.5f);
-                    float minDry = hydro.ForcedDry[gx, gz] && settings.EnableWaterLevel
-                        ? wStep + 0.6f
-                        : wStep;
-                    orig = orig + (minDry - orig) * liftT;
+                    orig = orig + (wStep - orig) * liftT;
                     hydro.StepFloat[gx, gz] = orig;
                 }
 
@@ -2382,9 +2440,10 @@ namespace TSTerrainGenerator.Core
             int d)
         {
             const float MaxInwardSearch = 18.0f;
-            var heap = new MinHeap(Math.Min(4096, w * d));
+            const float Diag = 1.41421356f;
             bool hasWater = false;
             bool hasDry = false;
+            float[,] inDistGrid = hydro.InwardWaterDistance;
 
             for (int gz = 0; gz < d; gz++)
             {
@@ -2393,13 +2452,12 @@ namespace TSTerrainGenerator.Core
                     if (hydro.IsWater[gx, gz])
                     {
                         hasWater = true;
-                        hydro.InwardWaterDistance[gx, gz] = MaxInwardSearch;
+                        inDistGrid[gx, gz] = MaxInwardSearch;
                     }
                     else
                     {
                         hasDry = true;
-                        hydro.InwardWaterDistance[gx, gz] = 0f;
-                        heap.Push(gz * w + gx, 0f);
+                        inDistGrid[gx, gz] = 0f;
                     }
                 }
             }
@@ -2407,33 +2465,68 @@ namespace TSTerrainGenerator.Core
             if (!hasWater)
                 return;
 
+            // Exact 2-pass (1, sqrt(2)) Chamfer distance transform from dry cells into water (zero heap allocations)
             if (hasDry)
             {
-                while (heap.Count > 0)
+                for (int gz = 0; gz < d; gz++)
                 {
-                    int cur = heap.Pop(out float curDist);
-                    int cx = cur % w;
-                    int cz = cur / w;
-                    if (curDist > hydro.InwardWaterDistance[cx, cz] + 1e-4f)
-                        continue;
-                    if (curDist >= MaxInwardSearch)
-                        continue;
-
-                    for (int dir = 0; dir < 8; dir++)
+                    for (int gx = 0; gx < w; gx++)
                     {
-                        int nx = cx + Dir8Dx[dir];
-                        int nz = cz + Dir8Dz[dir];
-                        if ((uint)nx >= (uint)w || (uint)nz >= (uint)d)
-                            continue;
-                        if (!hydro.IsWater[nx, nz])
-                            continue;
-
-                        float nextDist = curDist + Dir8StepLen[dir];
-                        if (nextDist + 1e-4f < hydro.InwardWaterDistance[nx, nz] && nextDist <= MaxInwardSearch)
+                        float v = inDistGrid[gx, gz];
+                        if (v <= 0f) continue;
+                        if (gx > 0)
                         {
-                            hydro.InwardWaterDistance[nx, nz] = nextDist;
-                            heap.Push(nz * w + nx, nextDist);
+                            float c = inDistGrid[gx - 1, gz] + 1f;
+                            if (c < v) v = c;
                         }
+                        if (gz > 0)
+                        {
+                            float c = inDistGrid[gx, gz - 1] + 1f;
+                            if (c < v) v = c;
+                            if (gx > 0)
+                            {
+                                float cd = inDistGrid[gx - 1, gz - 1] + Diag;
+                                if (cd < v) v = cd;
+                            }
+                            if (gx + 1 < w)
+                            {
+                                float cd = inDistGrid[gx + 1, gz - 1] + Diag;
+                                if (cd < v) v = cd;
+                            }
+                        }
+                        if (v > MaxInwardSearch) v = MaxInwardSearch;
+                        inDistGrid[gx, gz] = v;
+                    }
+                }
+
+                for (int gz = d - 1; gz >= 0; gz--)
+                {
+                    for (int gx = w - 1; gx >= 0; gx--)
+                    {
+                        float v = inDistGrid[gx, gz];
+                        if (v <= 0f) continue;
+                        if (gx + 1 < w)
+                        {
+                            float c = inDistGrid[gx + 1, gz] + 1f;
+                            if (c < v) v = c;
+                        }
+                        if (gz + 1 < d)
+                        {
+                            float c = inDistGrid[gx, gz + 1] + 1f;
+                            if (c < v) v = c;
+                            if (gx + 1 < w)
+                            {
+                                float cd = inDistGrid[gx + 1, gz + 1] + Diag;
+                                if (cd < v) v = cd;
+                            }
+                            if (gx > 0)
+                            {
+                                float cd = inDistGrid[gx - 1, gz + 1] + Diag;
+                                if (cd < v) v = cd;
+                            }
+                        }
+                        if (v > MaxInwardSearch) v = MaxInwardSearch;
+                        inDistGrid[gx, gz] = v;
                     }
                 }
             }
@@ -2771,6 +2864,13 @@ namespace TSTerrainGenerator.Core
             return bestSide;
         }
 
+        private static void ClearMaskBox(bool[,] mask, int x0, int x1, int z0, int z1)
+        {
+            for (int gz = z0; gz <= z1; gz++)
+                for (int gx = x0; gx <= x1; gx++)
+                    mask[gx, gz] = false;
+        }
+
         private static bool[,] ExtractConnectedLakeAndFillPinhole(
             bool[,] rawMask,
             int seedX,
@@ -2784,8 +2884,25 @@ namespace TSTerrainGenerator.Core
             int d)
         {
             var connected = new bool[w, d];
+            ExtractConnectedLakeAndFillPinholeInto(rawMask, connected, seedX, seedZ, x0, x1, z0, z1, forcedDry, w, d);
+            return connected;
+        }
+
+        private static void ExtractConnectedLakeAndFillPinholeInto(
+            bool[,] rawMask,
+            bool[,] connected,
+            int seedX,
+            int seedZ,
+            int x0,
+            int x1,
+            int z0,
+            int z1,
+            bool[,] forcedDry,
+            int w,
+            int d)
+        {
             if (!rawMask[seedX, seedZ])
-                return connected;
+                return;
 
             var q = new Queue<GridPt>(64);
             connected[seedX, seedZ] = true;
@@ -2825,8 +2942,6 @@ namespace TSTerrainGenerator.Core
                         connected[gx, gz] = true;
                 }
             }
-
-            return connected;
         }
 
         private static void PickClosestRimPair(LakeBasin a, LakeBasin b, out GridPt rimA, out GridPt rimB)

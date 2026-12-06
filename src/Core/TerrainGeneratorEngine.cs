@@ -116,11 +116,20 @@ namespace TSTerrainGenerator.Core
 
         /// <summary>
         /// Renders a 2D preview pixel buffer (Width2x2 * Depth2x2) for the UI RawImage / Texture2D.
+        /// Pass an existing buffer in <paramref name="reuseBuffer"/> to avoid LOH allocations during live edits.
         /// Highlights painted/procedural water, medieval roads with subtle borders, and prop dots when ShowPropsOnPreview is enabled.
         /// </summary>
         public RgbColor[] RenderPreviewPixels(PreviewRenderMode mode)
         {
-            var pixels = new RgbColor[Width2x2 * Depth2x2];
+            return RenderPreviewPixels(mode, null);
+        }
+
+        public RgbColor[] RenderPreviewPixels(PreviewRenderMode mode, RgbColor[] reuseBuffer)
+        {
+            int pixelCount = Width2x2 * Depth2x2;
+            var pixels = reuseBuffer != null && reuseBuffer.Length == pixelCount
+                ? reuseBuffer
+                : new RgbColor[pixelCount];
             int stepSpan = Math.Max(1, MaxElevationStep - MinElevationStep);
             bool showPropDots = SettingsSnapshot != null && SettingsSnapshot.EnableProps && SettingsSnapshot.ShowPropsOnPreview;
 
@@ -188,7 +197,10 @@ namespace TSTerrainGenerator.Core
                             RgbColor bridgeTint = cell.IsStoneBridge
                                 ? new RgbColor(220, 224, 236)
                                 : new RgbColor(232, 168, 92);
-                            pixels[idx] = RgbColor.Lerp(new RgbColor(42, 132, 220), bridgeTint, isRoadBorder ? 0.85f : 0.68f);
+                            RgbColor underTint = cell.IsBridgeOverWater
+                                ? new RgbColor(42, 132, 220)
+                                : heightCol;
+                            pixels[idx] = RgbColor.Lerp(underTint, bridgeTint, isRoadBorder ? 0.85f : 0.68f);
                         }
                         else if (cell.IsRoad)
                         {
@@ -622,7 +634,7 @@ namespace TSTerrainGenerator.Core
                         else
                         {
                             SurfaceTile2x2Def candUnderShore = null;
-                            if (settings.BlendShorelineTiles && shoreDist <= (nearestWaterKind == WaterBodyKind.Sea ? 12.5f : 6.2f))
+                            if (settings.BlendShorelineTiles && shoreDist <= (nearestWaterKind == WaterBodyKind.Sea ? 14.5f : 8.5f))
                             {
                                 float patch01 = shoreTileNoise.SampleFbm01(gx, gz, 7.5f, 2, 0.5f, 2.0f);
                                 float dither01 = PerlinNoise2D.Clamp01(
@@ -680,7 +692,7 @@ namespace TSTerrainGenerator.Core
                     else
                     {
                         SurfaceTile2x2Def candidateShore = null;
-                        if (settings.BlendShorelineTiles && shoreDist <= (nearestWaterKind == WaterBodyKind.Sea ? 12.5f : 6.2f))
+                        if (settings.BlendShorelineTiles && shoreDist <= (nearestWaterKind == WaterBodyKind.Sea ? 14.5f : 8.5f))
                         {
                             float patch01 = shoreTileNoise.SampleFbm01(gx, gz, 7.5f, 2, 0.5f, 2.0f);
                             float dither01 = PerlinNoise2D.Clamp01(
@@ -1385,8 +1397,10 @@ namespace TSTerrainGenerator.Core
                     allBridgeDist[gx, gz] = 999f;
                     if (roadBridgeDist[gx, gz] == 0f)
                     {
+                        int W0 = dryBridgeRefWaterStep[gx, gz];
+                        adjustedStepFloat[gx, gz] = Math.Max(adjustedStepFloat[gx, gz], W0 + 2);
                         allBridgeDist[gx, gz] = 0f;
-                        flankRefWater[gx, gz] = dryBridgeRefWaterStep[gx, gz];
+                        flankRefWater[gx, gz] = W0;
                         q.Enqueue((gx, gz));
                         continue;
                     }
@@ -1403,6 +1417,7 @@ namespace TSTerrainGenerator.Core
                     if (dRoad <= spanPerSide + 0.35f && hydro.ShoreDistance[gx, gz] <= spanPerSide + 0.45f)
                     {
                         isExtendedDryBridge[gx, gz] = true;
+                        adjustedStepFloat[gx, gz] = Math.Max(adjustedStepFloat[gx, gz], rawDeck);
                         float sDist = Math.Max(1.0f, hydro.ShoreDistance[gx, gz]);
                         float progress01 = PerlinNoise2D.Clamp01((sDist - 1.0f) / Math.Max(1.0f, spanPerSide - 0.85f));
                         int idealSlope = Math.Clamp(W + (int)Math.Round(progress01 * (H - 1)), W, rawDeck - 1);
@@ -1411,6 +1426,42 @@ namespace TSTerrainGenerator.Core
                         allBridgeDist[gx, gz] = 0f;
                         flankRefWater[gx, gz] = W;
                         q.Enqueue((gx, gz));
+                    }
+                }
+            }
+
+            // 2b. Ensure smooth <= 1-slab-per-tile approach ramps where extended bridges land onto lower dry road cells
+            var rampQueue = new Queue<(int x, int z)>(64);
+            for (int gz = 0; gz < d; gz++)
+            {
+                for (int gx = 0; gx < w; gx++)
+                {
+                    if (roadBridgeDist[gx, gz] == 0f || isExtendedDryBridge[gx, gz])
+                        rampQueue.Enqueue((gx, gz));
+                }
+            }
+
+            while (rampQueue.Count > 0)
+            {
+                var cur = rampQueue.Dequeue();
+                float curDeck = adjustedStepFloat[cur.x, cur.z];
+                float minNeighborRoad = curDeck - 1.0f;
+                if (minNeighborRoad <= 0f)
+                    continue;
+
+                for (int dir = 0; dir < 4; dir++)
+                {
+                    int nx = cur.x + dx8[dir];
+                    int nz = cur.z + dz8[dir];
+                    if ((uint)nx >= (uint)w || (uint)nz >= (uint)d)
+                        continue;
+                    if (!roadNet.IsRoad[nx, nz] || hydro.IsWater[nx, nz] || isExtendedDryBridge[nx, nz])
+                        continue;
+
+                    if (adjustedStepFloat[nx, nz] < minNeighborRoad - 0.01f)
+                    {
+                        adjustedStepFloat[nx, nz] = Math.Min(maxAllowedStep, minNeighborRoad);
+                        rampQueue.Enqueue((nx, nz));
                     }
                 }
             }
@@ -1654,12 +1705,12 @@ namespace TSTerrainGenerator.Core
                     float rad = settings.GradientAngleDegrees * ((float)Math.PI / 180f);
                     float cos = (float)Math.Cos(rad);
                     float sin = (float)Math.Sin(rad);
-                    float halfW = (settings.GridWidth2x2 - 1) * 0.5f;
-                    float halfD = (settings.GridDepth2x2 - 1) * 0.5f;
-                    float maxSpan = Math.Max(1f, Math.Max(settings.GridWidth2x2 - 1, settings.GridDepth2x2 - 1));
-                    float cx = (gx - halfW) / maxSpan;
-                    float cz = (gz - halfD) / maxSpan;
-                    float proj = (cx * cos + cz * sin) + 0.5f;
+                    float spanX = Math.Max(0, settings.GridWidth2x2 - 1);
+                    float spanZ = Math.Max(0, settings.GridDepth2x2 - 1);
+                    float halfW = spanX * 0.5f;
+                    float halfD = spanZ * 0.5f;
+                    float projSpan = Math.Max(1f, Math.Abs(cos) * spanX + Math.Abs(sin) * spanZ);
+                    float proj = ((gx - halfW) * cos + (gz - halfD) * sin) / projSpan + 0.5f;
                     float warp = (temperature01 - 0.5f) * 0.34f;
                     rawField01 = PerlinNoise2D.Clamp01(proj + warp);
                     break;

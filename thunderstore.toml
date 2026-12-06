@@ -4,8 +4,8 @@ schemaVersion = "0.0.1"
 [package]
 namespace = "TSModding"
 name = "TSTerrainGenerator"
-versionNumber = "1.0.0"
-description = "Vibecoded procedural 2x2 terrain generator for TaleSpire (up to 512x512 tiles) with 11 biomes, rivers, sea coasts, A* medieval roads, 3D bridges, and an interactive brush map editor. EN/RU UI."
+versionNumber = "1.0.1"
+description = "Vibecoded procedural terrain generator for TaleSpire (up to 512x512 tiles). Builds 11 biomes, rivers, sea coasts, medieval roads, 3D bridges, and biome props with an interactive zoomable map editor. EN/RU UI."
 websiteUrl = "https://github.com/G4ndja/TSTerrainGenerator"
 containsNsfwContent = false
 

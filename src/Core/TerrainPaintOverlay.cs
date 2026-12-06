@@ -84,6 +84,8 @@ namespace TSTerrainGenerator.Core
 
         private readonly List<OverlaySnapshot> _undoStack = new List<OverlaySnapshot>(MaxUndoSteps + 1);
         private readonly List<OverlaySnapshot> _redoStack = new List<OverlaySnapshot>(MaxUndoSteps + 1);
+        private OverlaySnapshot _pendingStrokeSnapshot;
+        private float[] _smoothScratch;
 
         public int Width2x2 { get; private set; }
         public int Depth2x2 { get; private set; }
@@ -177,14 +179,45 @@ namespace TSTerrainGenerator.Core
 
         /// <summary>
         /// Saves the current state to the Undo stack (up to 24 snapshots) and clears the Redo stack.
-        /// Call once at the start of each continuous brush stroke or clear operation.
+        /// Call once before a single-shot mutation (e.g., Clear layer).
         /// </summary>
         public void PushUndoSnapshot()
         {
             if (HeightDeltaNorm == null)
                 return;
 
+            _pendingStrokeSnapshot = null;
             _undoStack.Add(CaptureSnapshot());
+            if (_undoStack.Count > MaxUndoSteps)
+                _undoStack.RemoveAt(0);
+
+            _redoStack.Clear();
+        }
+
+        /// <summary>
+        /// Captures a pre-stroke snapshot without modifying Undo/Redo stacks yet.
+        /// Pair with <see cref="CommitUndoStroke(bool)"/> so no-op strokes never waste Undo slots or clear Redo.
+        /// </summary>
+        public void BeginUndoStroke()
+        {
+            if (HeightDeltaNorm == null)
+                return;
+
+            _pendingStrokeSnapshot = CaptureSnapshot();
+        }
+
+        /// <summary>
+        /// Commits the snapshot captured by <see cref="BeginUndoStroke"/> if any cell changed,
+        /// or discards it cleanly if the stroke was a no-op.
+        /// </summary>
+        public void CommitUndoStroke(bool anyCellChanged)
+        {
+            var snap = _pendingStrokeSnapshot;
+            _pendingStrokeSnapshot = null;
+            if (!anyCellChanged || snap == null)
+                return;
+
+            _undoStack.Add(snap);
             if (_undoStack.Count > MaxUndoSteps)
                 _undoStack.RemoveAt(0);
 
@@ -244,11 +277,13 @@ namespace TSTerrainGenerator.Core
             short lakeTargetStep = WaterTargetStepAuto,
             PropCategory paintPropCategory = PropCategory.AllBiome)
         {
-            if (tool == PaintToolMode.None || HeightDeltaNorm == null)
+            if (tool == PaintToolMode.None || HeightDeltaNorm == null || float.IsNaN(radiusCells) || float.IsInfinity(radiusCells))
                 return false;
 
             float r = PerlinNoise2D.Clamp(radiusCells, 1f, 32f);
-            float strength = PerlinNoise2D.Clamp(strength01, 0.05f, 1.0f);
+            float strength = float.IsNaN(strength01) || float.IsInfinity(strength01)
+                ? 0.5f
+                : PerlinNoise2D.Clamp(strength01, 0.05f, 1.0f);
 
             int intR = (int)Math.Ceiling(r);
             int minX = Math.Max(0, cx - intR);
@@ -325,7 +360,7 @@ namespace TSTerrainGenerator.Core
             short lakeTargetStep = WaterTargetStepAuto,
             PropCategory paintPropCategory = PropCategory.AllBiome)
         {
-            if (tool == PaintToolMode.None || HeightDeltaNorm == null)
+            if (tool == PaintToolMode.None || HeightDeltaNorm == null || float.IsNaN(radiusCells) || float.IsInfinity(radiusCells))
                 return false;
 
             int dx = x1 - x0;
@@ -352,8 +387,9 @@ namespace TSTerrainGenerator.Core
             int steps = Math.Max(1, (int)Math.Ceiling(dist / spacing));
 
             bool changed = false;
-            int lastPx = int.MinValue;
-            int lastPz = int.MinValue;
+            int lastPx = skipStartPoint ? x0 : int.MinValue;
+            int lastPz = skipStartPoint ? z0 : int.MinValue;
+            bool needOrthoBridge = isCrisp && radiusCells < 1.5f;
 
             int startIdx = skipStartPoint ? 1 : 0;
             for (int i = startIdx; i <= steps; i++)
@@ -364,6 +400,13 @@ namespace TSTerrainGenerator.Core
 
                 if (px == lastPx && pz == lastPz)
                     continue;
+
+                if (needOrthoBridge && lastPx != int.MinValue && px != lastPx && pz != lastPz)
+                {
+                    // Insert an orthogonal bridge cell so 1-cell-wide diagonal strokes remain 4-connected
+                    if (ApplyBrush(tool, px, lastPz, radiusCells, strength01, paintBiome, flattenTargetNormalized01, baseNormalizedHeight, waterType, lakeTargetStep, paintPropCategory))
+                        changed = true;
+                }
 
                 lastPx = px;
                 lastPz = pz;
@@ -547,6 +590,53 @@ namespace TSTerrainGenerator.Core
             return count;
         }
 
+        /// <summary>
+        /// Counts edited cells across all five paint layers in a single pass over the grid.
+        /// </summary>
+        public void GetLayerEditCounts(
+            out int heightCells,
+            out int biomeCells,
+            out int waterCells,
+            out int roadCells,
+            out int propCells)
+        {
+            heightCells = 0;
+            biomeCells = 0;
+            waterCells = 0;
+            roadCells = 0;
+            propCells = 0;
+
+            if (!HasAnyEdits || HeightDeltaNorm == null)
+                return;
+
+            bool checkH = HasHeightEdits;
+            bool checkB = HasBiomeEdits;
+            bool checkW = HasWaterEdits;
+            bool checkR = HasRoadEdits;
+            bool checkP = HasPropEdits;
+
+            for (int gz = 0; gz < Depth2x2; gz++)
+            {
+                for (int gx = 0; gx < Width2x2; gx++)
+                {
+                    if (checkH && Math.Abs(HeightDeltaNorm[gx, gz]) > 1e-4f)
+                        heightCells++;
+                    if (checkB && BiomeOverride[gx, gz] != BiomeNone)
+                        biomeCells++;
+                    if (checkW)
+                    {
+                        byte wm = ManualWaterMask[gx, gz];
+                        if (wm == WaterMaskStream || wm == WaterMaskRiver || wm == WaterMaskLake)
+                            waterCells++;
+                    }
+                    if (checkR && ManualRoadMask[gx, gz] == RoadMaskPaint)
+                        roadCells++;
+                    if (checkP && ManualPropCategoryMask[gx, gz] >= PropMaskAllBiome)
+                        propCells++;
+                }
+            }
+        }
+
         public static string GetToolNameRu(PaintToolMode mode)
         {
             switch (mode)
@@ -703,15 +793,18 @@ namespace TSTerrainGenerator.Core
 
             int bufW = padMaxX - padMinX + 1;
             int bufD = padMaxZ - padMinZ + 1;
-            var combinedBuf = new float[bufW, bufD];
+            int needed = bufW * bufD;
+            if (_smoothScratch == null || _smoothScratch.Length < needed)
+                _smoothScratch = new float[needed];
+            float[] combinedBuf = _smoothScratch;
 
             for (int gz = padMinZ; gz <= padMaxZ; gz++)
             {
-                int bz = gz - padMinZ;
+                int rowOffset = (gz - padMinZ) * bufW;
                 for (int gx = padMinX; gx <= padMaxX; gx++)
                 {
                     float baseH = baseHeight != null ? baseHeight[gx, gz] : 0.5f;
-                    combinedBuf[gx - padMinX, bz] = PerlinNoise2D.Clamp01(baseH + HeightDeltaNorm[gx, gz]);
+                    combinedBuf[rowOffset + (gx - padMinX)] = PerlinNoise2D.Clamp01(baseH + HeightDeltaNorm[gx, gz]);
                 }
             }
 
@@ -730,13 +823,14 @@ namespace TSTerrainGenerator.Core
                     {
                         int nz = gz + dz;
                         if (nz < padMinZ || nz > padMaxZ) continue;
+                        int nRowOffset = (nz - padMinZ) * bufW;
                         for (int dx = -1; dx <= 1; dx++)
                         {
                             int nx = gx + dx;
                             if (nx < padMinX || nx > padMaxX) continue;
 
                             float kw = (dx == 0 && dz == 0) ? 4f : (dx == 0 || dz == 0) ? 2f : 1f;
-                            weightedSum += combinedBuf[nx - padMinX, nz - padMinZ] * kw;
+                            weightedSum += combinedBuf[nRowOffset + (nx - padMinX)] * kw;
                             weightTotal += kw;
                         }
                     }
@@ -744,7 +838,7 @@ namespace TSTerrainGenerator.Core
                     if (weightTotal <= 1e-5f)
                         continue;
 
-                    float currentCombined = combinedBuf[gx - padMinX, gz - padMinZ];
+                    float currentCombined = combinedBuf[(gz - padMinZ) * bufW + (gx - padMinX)];
                     float localAvg = weightedSum / weightTotal;
                     float alpha = PerlinNoise2D.Clamp01(falloff * strength * 0.85f);
                     float nextCombined = currentCombined + (localAvg - currentCombined) * alpha;
@@ -756,11 +850,11 @@ namespace TSTerrainGenerator.Core
                     {
                         HeightDeltaNorm[gx, gz] = nextDelta;
                         changed = true;
-                    }
 
-                    float nextMask = Math.Max(SmoothBlendMask[gx, gz], falloff * strength);
-                    if (nextMask > SmoothBlendMask[gx, gz] + 1e-5f)
-                        SmoothBlendMask[gx, gz] = PerlinNoise2D.Clamp01(nextMask);
+                        float nextMask = Math.Max(SmoothBlendMask[gx, gz], falloff * strength);
+                        if (nextMask > SmoothBlendMask[gx, gz] + 1e-5f)
+                            SmoothBlendMask[gx, gz] = PerlinNoise2D.Clamp01(nextMask);
+                    }
                 }
             }
 
@@ -965,18 +1059,19 @@ namespace TSTerrainGenerator.Core
 
         private OverlaySnapshot CaptureSnapshot()
         {
+            // Store null for untouched layers so undo/redo snapshots don't allocate ~1.2 MB per untouched 256x256 stroke.
             return new OverlaySnapshot
             {
                 Width2x2 = Width2x2,
                 Depth2x2 = Depth2x2,
-                HeightDeltaNorm = (float[,])HeightDeltaNorm.Clone(),
-                SmoothBlendMask = (float[,])SmoothBlendMask.Clone(),
-                BiomeOverride = (sbyte[,])BiomeOverride.Clone(),
-                ManualRoadMask = (byte[,])ManualRoadMask.Clone(),
-                ManualWaterMask = (byte[,])ManualWaterMask.Clone(),
-                ManualWaterTargetStep = (short[,])ManualWaterTargetStep.Clone(),
-                ManualPropCategoryMask = (sbyte[,])ManualPropCategoryMask.Clone(),
-                ManualPropDensityMask = (float[,])ManualPropDensityMask.Clone()
+                HeightDeltaNorm = HasHeightEdits ? (float[,])HeightDeltaNorm.Clone() : null,
+                SmoothBlendMask = HasHeightEdits ? (float[,])SmoothBlendMask.Clone() : null,
+                BiomeOverride = HasBiomeEdits ? (sbyte[,])BiomeOverride.Clone() : null,
+                ManualRoadMask = HasRoadEdits ? (byte[,])ManualRoadMask.Clone() : null,
+                ManualWaterMask = HasWaterEdits ? (byte[,])ManualWaterMask.Clone() : null,
+                ManualWaterTargetStep = HasWaterEdits ? (short[,])ManualWaterTargetStep.Clone() : null,
+                ManualPropCategoryMask = HasPropEdits ? (sbyte[,])ManualPropCategoryMask.Clone() : null,
+                ManualPropDensityMask = HasPropEdits ? (float[,])ManualPropDensityMask.Clone() : null
             };
         }
 
@@ -984,14 +1079,57 @@ namespace TSTerrainGenerator.Core
         {
             if (snap.Width2x2 == Width2x2 && snap.Depth2x2 == Depth2x2)
             {
-                HeightDeltaNorm = (float[,])snap.HeightDeltaNorm.Clone();
-                SmoothBlendMask = (float[,])snap.SmoothBlendMask.Clone();
-                BiomeOverride = (sbyte[,])snap.BiomeOverride.Clone();
-                ManualRoadMask = (byte[,])snap.ManualRoadMask.Clone();
-                ManualWaterMask = (byte[,])snap.ManualWaterMask.Clone();
-                ManualWaterTargetStep = (short[,])snap.ManualWaterTargetStep.Clone();
-                ManualPropCategoryMask = (sbyte[,])snap.ManualPropCategoryMask.Clone();
-                ManualPropDensityMask = (float[,])snap.ManualPropDensityMask.Clone();
+                // Snap was already popped from undo/redo stack, so ownership of non-null arrays transfers directly without double-cloning.
+                if (snap.HeightDeltaNorm != null)
+                {
+                    HeightDeltaNorm = snap.HeightDeltaNorm;
+                    SmoothBlendMask = snap.SmoothBlendMask ?? new float[Width2x2, Depth2x2];
+                }
+                else if (HasHeightEdits)
+                {
+                    Array.Clear(HeightDeltaNorm, 0, HeightDeltaNorm.Length);
+                    Array.Clear(SmoothBlendMask, 0, SmoothBlendMask.Length);
+                }
+
+                if (snap.BiomeOverride != null)
+                {
+                    BiomeOverride = snap.BiomeOverride;
+                }
+                else if (HasBiomeEdits)
+                {
+                    FillSByteGrid(BiomeOverride, BiomeNone);
+                }
+
+                if (snap.ManualRoadMask != null)
+                {
+                    ManualRoadMask = snap.ManualRoadMask;
+                }
+                else if (HasRoadEdits)
+                {
+                    Array.Clear(ManualRoadMask, 0, ManualRoadMask.Length);
+                }
+
+                if (snap.ManualWaterMask != null)
+                {
+                    ManualWaterMask = snap.ManualWaterMask;
+                    ManualWaterTargetStep = snap.ManualWaterTargetStep ?? CreateFilledShortGrid(Width2x2, Depth2x2, WaterTargetStepAuto);
+                }
+                else if (HasWaterEdits)
+                {
+                    Array.Clear(ManualWaterMask, 0, ManualWaterMask.Length);
+                    FillShortGrid(ManualWaterTargetStep, WaterTargetStepAuto);
+                }
+
+                if (snap.ManualPropCategoryMask != null)
+                {
+                    ManualPropCategoryMask = snap.ManualPropCategoryMask;
+                    ManualPropDensityMask = snap.ManualPropDensityMask ?? new float[Width2x2, Depth2x2];
+                }
+                else if (HasPropEdits)
+                {
+                    FillSByteGrid(ManualPropCategoryMask, PropMaskNone);
+                    Array.Clear(ManualPropDensityMask, 0, ManualPropDensityMask.Length);
+                }
             }
             else
             {
@@ -1064,45 +1202,48 @@ namespace TSTerrainGenerator.Core
                     if ((uint)sx >= (uint)srcW)
                         continue;
 
-                    dstHeight[gx, gz] = srcHeight[sx, sz];
-                    dstSmooth[gx, gz] = srcSmooth[sx, sz];
-                    dstPropDens[gx, gz] = srcPropDens[sx, sz];
-                    dstBiome[gx, gz] = srcBiome[sx, sz];
-                    dstRoad[gx, gz] = srcRoad[sx, sz];
-                    dstWater[gx, gz] = srcWater[sx, sz];
-                    dstWaterStep[gx, gz] = srcWaterStep[sx, sz];
-                    dstPropCat[gx, gz] = srcPropCat[sx, sz];
+                    if (srcHeight != null) dstHeight[gx, gz] = srcHeight[sx, sz];
+                    if (srcSmooth != null) dstSmooth[gx, gz] = srcSmooth[sx, sz];
+                    if (srcPropDens != null) dstPropDens[gx, gz] = srcPropDens[sx, sz];
+                    if (srcBiome != null) dstBiome[gx, gz] = srcBiome[sx, sz];
+                    if (srcRoad != null) dstRoad[gx, gz] = srcRoad[sx, sz];
+                    if (srcWater != null) dstWater[gx, gz] = srcWater[sx, sz];
+                    if (srcWaterStep != null) dstWaterStep[gx, gz] = srcWaterStep[sx, sz];
+                    if (srcPropCat != null) dstPropCat[gx, gz] = srcPropCat[sx, sz];
                 }
             }
-        }
-
-        private static float SampleBilinear(float[,] grid, int x0, int x1, int z0, int z1, float tx, float tz)
-        {
-            float v00 = grid[x0, z0];
-            float v10 = grid[x1, z0];
-            float v01 = grid[x0, z1];
-            float v11 = grid[x1, z1];
-            float vx0 = v00 + (v10 - v00) * tx;
-            float vx1 = v01 + (v11 - v01) * tx;
-            return vx0 + (vx1 - vx0) * tz;
         }
 
         private static sbyte[,] CreateFilledSByteGrid(int w, int d, sbyte fillValue)
         {
             var grid = new sbyte[w, d];
+            FillSByteGrid(grid, fillValue);
+            return grid;
+        }
+
+        private static void FillSByteGrid(sbyte[,] grid, sbyte fillValue)
+        {
+            int w = grid.GetLength(0);
+            int d = grid.GetLength(1);
             for (int gz = 0; gz < d; gz++)
                 for (int gx = 0; gx < w; gx++)
                     grid[gx, gz] = fillValue;
-            return grid;
         }
 
         private static short[,] CreateFilledShortGrid(int w, int d, short fillValue)
         {
             var grid = new short[w, d];
+            FillShortGrid(grid, fillValue);
+            return grid;
+        }
+
+        private static void FillShortGrid(short[,] grid, short fillValue)
+        {
+            int w = grid.GetLength(0);
+            int d = grid.GetLength(1);
             for (int gz = 0; gz < d; gz++)
                 for (int gx = 0; gx < w; gx++)
                     grid[gx, gz] = fillValue;
-            return grid;
         }
 
         private void RecomputeEditFlags()

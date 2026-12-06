@@ -45,6 +45,10 @@ namespace TSTerrainGenerator.UI
         private bool _suppressCallbacks;
         private bool _previewDirty;
         private float _nextPreviewRebuildTime;
+        private bool _settingsSaveDirty;
+        private float _nextSettingsSaveTime;
+        private RgbColor[] _previewRgbBuffer;
+        private Color32[] _previewColorBuffer;
 
         public TerrainGenerationResult CurrentResult => _currentResult;
         public Texture2D PreviewTexture => _previewTexture;
@@ -250,7 +254,7 @@ namespace TSTerrainGenerator.UI
         public void SyncFromExternalSettings(bool rebuildPreview)
         {
             _settings.ClampAndValidate();
-            _onSaveSettings?.Invoke();
+            ScheduleSettingsSave();
             SyncControlsFromSettings();
 
             if (rebuildPreview)
@@ -262,7 +266,9 @@ namespace TSTerrainGenerator.UI
 
         public void OnPaintOverlayMutatedFromModal()
         {
-            SyncFromExternalSettings(rebuildPreview: true);
+            // Brush strokes only mutate TerrainPaintOverlay, not settings JSON — skip disk save & 6-tab UI re-sync!
+            _previewDirty = false;
+            RebuildTerrainAndPreviewImmediate();
         }
 
         public void SetPreviewModeFromExternal(PreviewRenderMode mode)
@@ -284,6 +290,11 @@ namespace TSTerrainGenerator.UI
 
         public bool GenerateTerrainOnBoard(out string message)
         {
+            return GenerateTerrainOnBoard(out message, out _);
+        }
+
+        public bool GenerateTerrainOnBoard(out string message, out Color statusColor)
+        {
             EnsureResultUpToDate();
 
             bool ok = TaleSpireTerrainBridge.TryPlaceTerrainOnBoard(_currentResult, _settings, _logger, out message);
@@ -294,34 +305,51 @@ namespace TSTerrainGenerator.UI
                 int live = TaleSpireTerrainBridge.EstimatedLiveAssets;
                 if (live >= TaleSpireTerrainBridge.HardLiveAssetSafetyLimit)
                 {
-                    SetStatus(
-                        Loc.Tr(
-                            $"{message} ⚠ ~{live:N0} obj. on board — clear old terrain!",
-                            $"{message} ⚠ На доске ~{live:N0} об. — очистите старый ландшафт!"),
-                        new Color(1.0f, 0.44f, 0.36f, 1f));
+                    statusColor = new Color(1.0f, 0.44f, 0.36f, 1f);
+                    message = Loc.IsEn
+                        ? $"{message} ⚠ ~{live:N0} obj. on board — clear old terrain!"
+                        : $"{message} ⚠ На доске ~{live:N0} об. — очистите старый ландшафт!";
                 }
                 else if (live >= TaleSpireTerrainBridge.SoftLiveAssetWarningThreshold)
                 {
-                    SetStatus(
-                        Loc.Tr(
-                            $"{message} ⚠ ~{live:N0} obj. on board — clearing recommended.",
-                            $"{message} ⚠ На доске ~{live:N0} об. — рекомендуется очистка."),
-                        UiTheme.Amber);
+                    statusColor = UiTheme.Amber;
+                    message = Loc.IsEn
+                        ? $"{message} ⚠ ~{live:N0} obj. on board — clearing recommended."
+                        : $"{message} ⚠ На доске ~{live:N0} об. — рекомендуется очистка.";
                 }
                 else
                 {
-                    SetStatus(message, UiTheme.Emerald);
+                    statusColor = UiTheme.Emerald;
                 }
             }
             else
             {
-                Color errCol = TaleSpireTerrainBridge.EstimatedLiveAssets >= TaleSpireTerrainBridge.HardLiveAssetSafetyLimit
+                statusColor = TaleSpireTerrainBridge.EstimatedLiveAssets >= TaleSpireTerrainBridge.HardLiveAssetSafetyLimit
                     ? new Color(1.0f, 0.44f, 0.36f, 1f)
                     : UiTheme.Amber;
-                SetStatus(message, errCol);
             }
 
+            SetStatus(message, statusColor);
             return ok;
+        }
+
+        private void ScheduleSettingsSave()
+        {
+            _settingsSaveDirty = true;
+            _nextSettingsSaveTime = Time.unscaledTime + 0.5f;
+        }
+
+        private void FlushSettingsSaveIfDirty()
+        {
+            if (!_settingsSaveDirty)
+                return;
+            _settingsSaveDirty = false;
+            _onSaveSettings?.Invoke();
+        }
+
+        private void OnDisable()
+        {
+            FlushSettingsSaveIfDirty();
         }
 
         private void Update()
@@ -330,6 +358,11 @@ namespace TSTerrainGenerator.UI
             {
                 _previewDirty = false;
                 RebuildTerrainAndPreviewImmediate();
+            }
+
+            if (_settingsSaveDirty && Time.unscaledTime >= _nextSettingsSaveTime)
+            {
+                FlushSettingsSaveIfDirty();
             }
 
             int liveNow = TaleSpireTerrainBridge.EstimatedLiveAssets;
@@ -347,9 +380,9 @@ namespace TSTerrainGenerator.UI
                         ? new Color(1.0f, 0.44f, 0.36f, 1f)
                         : UiTheme.Amber;
                     SetStatus(
-                        Loc.Tr(
-                            $"⚠ ~{liveNow:N0} obj. on board — clear old terrain (🗑 Clear) before generating again.",
-                            $"⚠ На доске ~{liveNow:N0} об. — очистите старый ландшафт (🗑 Сброс) перед новой генерацией."),
+                        Loc.IsEn
+                            ? $"⚠ ~{liveNow:N0} obj. on board — clear old terrain (🗑 Clear) before generating again."
+                            : $"⚠ На доске ~{liveNow:N0} об. — очистите старый ландшафт (🗑 Сброс) перед новой генерацией.",
                         warnCol);
                 }
             }
@@ -357,6 +390,7 @@ namespace TSTerrainGenerator.UI
 
         private void OnDestroy()
         {
+            FlushSettingsSaveIfDirty();
             if (_previewTexture != null)
             {
                 Destroy(_previewTexture);
@@ -427,7 +461,7 @@ namespace TSTerrainGenerator.UI
 
             var seedQuickBtn = UiFactory.CreateButton(
                 barRt,
-                "🎲 Seed",
+                Loc.Tr("🎲 Seed", "🎲 Сид"),
                 UiTheme.BtnDefault,
                 UiTheme.Gold,
                 11f,
@@ -631,7 +665,7 @@ namespace TSTerrainGenerator.UI
 
             var undoBtn = UiFactory.CreateButton(
                 toolRow,
-                "↩ Undo",
+                Loc.Tr("↩ Undo", "↩ Откат"),
                 UiTheme.BtnDefault,
                 UiTheme.TextSecondary,
                 10.5f,
@@ -824,10 +858,12 @@ namespace TSTerrainGenerator.UI
             _seedInput.onEndEdit.AddListener(raw =>
             {
                 if (_suppressCallbacks) return;
-                if (int.TryParse(raw.Trim(), out int parsed))
+                string trimmed = raw != null ? raw.Trim() : string.Empty;
+                if (int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed))
                     _settings.Seed = parsed;
                 else
-                    _settings.Seed = Math.Abs(raw.GetHashCode());
+                    _settings.Seed = ComputeDeterministicSeedHash(trimmed);
+                _seedInput.SetTextWithoutNotify(_settings.Seed.ToString(CultureInfo.InvariantCulture));
                 OnSettingsMutated(immediate: true);
             });
 
@@ -969,7 +1005,11 @@ namespace TSTerrainGenerator.UI
                     if (_suppressCallbacks) return;
                     _settings.MaxElevationSteps = Mathf.RoundToInt(v);
                     if (_settings.WaterLevelStep > _settings.MaxElevationSteps)
+                    {
                         _settings.WaterLevelStep = _settings.MaxElevationSteps;
+                        _suppressCallbacks = true;
+                        try { SyncWaterControls(); } finally { _suppressCallbacks = false; }
+                    }
                     OnSettingsMutated();
                 },
                 stepSize: 1f);
@@ -2991,9 +3031,24 @@ namespace TSTerrainGenerator.UI
             return sb.ToString();
         }
 
+        private static int ComputeDeterministicSeedHash(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+                return 1337;
+
+            // Deterministic FNV-1a 32-bit hash masked to non-negative int (never overflows like Math.Abs(int.MinValue))
+            uint hash = 2166136261u;
+            for (int i = 0; i < text.Length; i++)
+            {
+                hash ^= text[i];
+                hash *= 16777619u;
+            }
+            return (int)(hash & 0x7FFFFFFFu);
+        }
+
         private void OnSettingsMutated(bool immediate = false)
         {
-            _onSaveSettings?.Invoke();
+            ScheduleSettingsSave();
             _onSettingsChangedForModal?.Invoke();
             if (immediate || (_settings.GridWidth2x2 * _settings.GridDepth2x2 <= 2304))
             {
@@ -3074,8 +3129,14 @@ namespace TSTerrainGenerator.UI
                 _previewRawImage.texture = _previewTexture;
             }
 
-            RgbColor[] rgb = _currentResult.RenderPreviewPixels(_previewMode);
-            var cols = new Color32[rgb.Length];
+            int pixelCount = w * d;
+            if (_previewRgbBuffer == null || _previewRgbBuffer.Length != pixelCount)
+                _previewRgbBuffer = new RgbColor[pixelCount];
+            if (_previewColorBuffer == null || _previewColorBuffer.Length != pixelCount)
+                _previewColorBuffer = new Color32[pixelCount];
+
+            RgbColor[] rgb = _currentResult.RenderPreviewPixels(_previewMode, _previewRgbBuffer);
+            Color32[] cols = _previewColorBuffer;
             for (int i = 0; i < rgb.Length; i++)
             {
                 RgbColor c = rgb[i];
@@ -3101,20 +3162,20 @@ namespace TSTerrainGenerator.UI
             {
                 float minH = r.MinElevationStep * 0.5f;
                 float maxH = r.MaxElevationStep * 0.5f;
-                _statsSummaryLabel.text = Loc.Tr(
-                    $"Grid: <b>{r.Width2x2}×{r.Depth2x2}</b> (2×2 = <b>{r.WorldWidthUnits:0}×{r.WorldDepthUnits:0}</b>) | Hgt: <b>{minH:0.0}..{maxH:0.0}</b>\n" +
-                    $"2×2 Tiles: <b>{r.TotalPlacedTileCount}</b> | Props: <b>{r.TotalPropCount}</b> (Total: <color={totalColorHex}><b>{totalObjects}</b></color>)",
-                    $"Сетка: <b>{r.Width2x2}×{r.Depth2x2}</b> (2×2 = <b>{r.WorldWidthUnits:0}×{r.WorldDepthUnits:0}</b>) | Выс: <b>{minH:0.0}..{maxH:0.0}</b>\n" +
-                    $"Тайлы 2×2: <b>{r.TotalPlacedTileCount}</b> | Детали: <b>{r.TotalPropCount}</b> (Всего: <color={totalColorHex}><b>{totalObjects}</b></color>)");
+                _statsSummaryLabel.text = Loc.IsEn
+                    ? $"Grid: <b>{r.Width2x2}×{r.Depth2x2}</b> (2×2 = <b>{r.WorldWidthUnits:0}×{r.WorldDepthUnits:0}</b>) | Hgt: <b>{minH:0.0}..{maxH:0.0}</b>\n" +
+                      $"2×2 Tiles: <b>{r.TotalPlacedTileCount}</b> | Props: <b>{r.TotalPropCount}</b> (Total: <color={totalColorHex}><b>{totalObjects}</b></color>)"
+                    : $"Сетка: <b>{r.Width2x2}×{r.Depth2x2}</b> (2×2 = <b>{r.WorldWidthUnits:0}×{r.WorldDepthUnits:0}</b>) | Выс: <b>{minH:0.0}..{maxH:0.0}</b>\n" +
+                      $"Тайлы 2×2: <b>{r.TotalPlacedTileCount}</b> | Детали: <b>{r.TotalPropCount}</b> (Всего: <color={totalColorHex}><b>{totalObjects}</b></color>)";
             }
 
             if (_detailsStatsLabel != null)
             {
-                _detailsStatsLabel.text = Loc.Tr(
-                    $"Props: <b>{r.TotalPropCount}</b> (Trees: {r.TreePropCount} • Flora: {r.GrassPropCount} • Rocks: {r.RockPropCount} • Debris: {r.DebrisPropCount})\n" +
-                    $"Total objects (tiles + props): <color={totalColorHex}><b>{totalObjects}</b></color>",
-                    $"Детали: <b>{r.TotalPropCount}</b> (Дер: {r.TreePropCount} • Флора: {r.GrassPropCount} • Кам: {r.RockPropCount} • Мус: {r.DebrisPropCount})\n" +
-                    $"Всего объектов (тайлы + детали): <color={totalColorHex}><b>{totalObjects}</b></color>");
+                _detailsStatsLabel.text = Loc.IsEn
+                    ? $"Props: <b>{r.TotalPropCount}</b> (Trees: {r.TreePropCount} • Flora: {r.GrassPropCount} • Rocks: {r.RockPropCount} • Debris: {r.DebrisPropCount})\n" +
+                      $"Total objects (tiles + props): <color={totalColorHex}><b>{totalObjects}</b></color>"
+                    : $"Детали: <b>{r.TotalPropCount}</b> (Дер: {r.TreePropCount} • Флора: {r.GrassPropCount} • Кам: {r.RockPropCount} • Мус: {r.DebrisPropCount})\n" +
+                      $"Всего объектов (тайлы + детали): <color={totalColorHex}><b>{totalObjects}</b></color>";
             }
 
             if (_detailsStatsBoxBorder != null)

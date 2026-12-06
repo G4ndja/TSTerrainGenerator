@@ -643,19 +643,25 @@ namespace TSTerrainGenerator.Core
                 })
         };
 
-        private static readonly Dictionary<RoadMaterial, RoadMaterialDef> MaterialsById;
-        private static readonly Dictionary<RoadType, RoadTypeDef> RoadTypesById;
+        private static readonly RoadMaterialDef[] MaterialsByIdArray;
+        private static readonly RoadTypeDef[] RoadTypesByIdArray;
         private static readonly RoadTileDef[] UniqueTileDefs;
 
         static RoadCatalog()
         {
-            MaterialsById = new Dictionary<RoadMaterial, RoadMaterialDef>(AllMaterialDefs.Length);
+            int maxMat = 0;
             for (int i = 0; i < AllMaterialDefs.Length; i++)
-                MaterialsById[AllMaterialDefs[i].Id] = AllMaterialDefs[i];
+                if ((int)AllMaterialDefs[i].Id > maxMat) maxMat = (int)AllMaterialDefs[i].Id;
+            MaterialsByIdArray = new RoadMaterialDef[maxMat + 1];
+            for (int i = 0; i < AllMaterialDefs.Length; i++)
+                MaterialsByIdArray[(int)AllMaterialDefs[i].Id] = AllMaterialDefs[i];
 
-            RoadTypesById = new Dictionary<RoadType, RoadTypeDef>(AllRoadTypeDefs.Length);
+            int maxType = 0;
             for (int i = 0; i < AllRoadTypeDefs.Length; i++)
-                RoadTypesById[AllRoadTypeDefs[i].Id] = AllRoadTypeDefs[i];
+                if ((int)AllRoadTypeDefs[i].Id > maxType) maxType = (int)AllRoadTypeDefs[i].Id;
+            RoadTypesByIdArray = new RoadTypeDef[maxType + 1];
+            for (int i = 0; i < AllRoadTypeDefs.Length; i++)
+                RoadTypesByIdArray[(int)AllRoadTypeDefs[i].Id] = AllRoadTypeDefs[i];
 
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var uniqueList = new List<RoadTileDef>(32);
@@ -776,12 +782,18 @@ namespace TSTerrainGenerator.Core
 
         public static RoadMaterialDef GetMaterial(RoadMaterial material)
         {
-            return MaterialsById.TryGetValue(material, out var def) ? def : AllMaterialDefs[0];
+            int idx = (int)material;
+            return (uint)idx < (uint)MaterialsByIdArray.Length && MaterialsByIdArray[idx] != null
+                ? MaterialsByIdArray[idx]
+                : AllMaterialDefs[0];
         }
 
         public static RoadTypeDef GetRoadType(RoadType roadType)
         {
-            return RoadTypesById.TryGetValue(roadType, out var def) ? def : AllRoadTypeDefs[0];
+            int idx = (int)roadType;
+            return (uint)idx < (uint)RoadTypesByIdArray.Length && RoadTypesByIdArray[idx] != null
+                ? RoadTypesByIdArray[idx]
+                : AllRoadTypeDefs[0];
         }
 
         public static string GetRoadTypeNameRu(RoadType roadType) => GetRoadType(roadType).NameRu;

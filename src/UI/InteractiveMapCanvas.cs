@@ -54,6 +54,7 @@ namespace TSTerrainGenerator.UI
         private int _hoverGridX = -1;
         private int _hoverGridZ = -1;
         private Camera _lastEventCamera;
+        private Vector3 _lastHoverMousePos = new Vector3(float.NaN, float.NaN, 0f);
 
         private bool _isPainting;
         private int _lastPaintX = -1;
@@ -134,7 +135,12 @@ namespace TSTerrainGenerator.UI
             // Fallback hover sync in case custom EventSystem modules skip IPointerMoveHandler
             if (_isPointerInside && !_isPainting && !_isPanning)
             {
-                UpdateHoverFromScreenPoint(Input.mousePosition, _lastEventCamera);
+                Vector3 mousePos = Input.mousePosition;
+                if (float.IsNaN(_lastHoverMousePos.x) || (mousePos - _lastHoverMousePos).sqrMagnitude > 0.25f)
+                {
+                    _lastHoverMousePos = mousePos;
+                    UpdateHoverFromScreenPoint(mousePos, _lastEventCamera);
+                }
             }
         }
 
@@ -374,6 +380,9 @@ namespace TSTerrainGenerator.UI
 
             if (wantsPan)
             {
+                if (_isPainting)
+                    return;
+
                 if (RectTransformUtility.ScreenPointToLocalPointInRectangle(_viewportRect, eventData.position, cam, out Vector2 localPt))
                 {
                     _isPanning = true;
@@ -384,7 +393,7 @@ namespace TSTerrainGenerator.UI
                 return;
             }
 
-            if (eventData.button == PointerEventData.InputButton.Left && _activeTool != PaintToolMode.None)
+            if (eventData.button == PointerEventData.InputButton.Left && _activeTool != PaintToolMode.None && !_isPanning)
             {
                 if (TryScreenToGridCell(eventData.position, cam, clampToBounds: false, out int gx, out int gz))
                 {
@@ -600,15 +609,18 @@ namespace TSTerrainGenerator.UI
 
         private void SetHoverCell(int gx, int gz, bool isInside)
         {
-            bool changed = (_hasHoverCell != isInside) || (_hoverGridX != gx) || (_hoverGridZ != gz);
+            int nextX = isInside ? gx : -1;
+            int nextZ = isInside ? gz : -1;
+            bool changed = (_hasHoverCell != isInside) || (_hoverGridX != nextX) || (_hoverGridZ != nextZ);
+            if (!changed)
+                return;
+
             _hasHoverCell = isInside;
-            _hoverGridX = isInside ? gx : -1;
-            _hoverGridZ = isInside ? gz : -1;
+            _hoverGridX = nextX;
+            _hoverGridZ = nextZ;
 
             UpdateBrushVisuals();
-
-            if (changed)
-                OnHoverCellChanged?.Invoke(_hoverGridX, _hoverGridZ, _hasHoverCell);
+            OnHoverCellChanged?.Invoke(_hoverGridX, _hoverGridZ, _hasHoverCell);
         }
 
         private void ClearHoverState()

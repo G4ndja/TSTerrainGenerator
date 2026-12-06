@@ -69,7 +69,7 @@ namespace TSTerrainGenerator.UI
 
         private static void AttachFallback(TMP_FontAsset target, TMP_FontAsset fallback)
         {
-            if (target == null || fallback == null || target == fallback)
+            if (target == null || fallback == null || target == fallback || target == TMP_Settings.defaultFontAsset)
                 return;
             if (target.fallbackFontAssetTable == null)
                 target.fallbackFontAssetTable = new List<TMP_FontAsset>();
@@ -111,14 +111,15 @@ namespace TSTerrainGenerator.UI
                 Font osFont = Font.CreateDynamicFontFromOSFont(osFallbackNames, 32);
                 if (osFont != null)
                 {
-                    osFont.hideFlags = HideFlags.DontUnloadUnusedAsset;
                     var asset = TMP_FontAsset.CreateFontAsset(osFont);
                     if (asset != null)
                     {
+                        osFont.hideFlags = HideFlags.DontUnloadUnusedAsset;
                         PinFontAsset(asset);
                         logger?.LogInfo($"Initialized Cyrillic TMP font ({label}) via OS fallback.");
                         return asset;
                     }
+                    UnityEngine.Object.Destroy(osFont);
                 }
             }
             catch (Exception ex)

@@ -105,9 +105,9 @@ namespace TSTerrainGenerator.Core
                         continue;
                     }
 
-                    // 2b. Road carriageway stays clear for travel unless manually painted by PropPaint brush;
-                    //     roadside shoulders & verges are NEVER banned — they transition smoothly via RoadsideVergePools!
-                    if (cell.IsRoad && propMask < TerrainPaintOverlay.PropMaskAllBiome)
+                    // 2b. Road carriageway stays clear for travel when PropsAvoidRoads is enabled (unless manually painted);
+                    //     when PropsAvoidRoads is disabled, low verge flora/pebbles may gently encroach on road surfaces.
+                    if (cell.IsRoad && settings.PropsAvoidRoads && propMask < TerrainPaintOverlay.PropMaskAllBiome)
                         continue;
 
                     // 3. Neighbor inspection: max orthogonal slope, adjacent water kind, near-land, and bridge portal clearance
@@ -324,10 +324,20 @@ namespace TSTerrainGenerator.Core
                     // Smooth Roadside Verge Transition (eliminates bald strips along roads, while respecting sandy beaches!):
                     // - Inner verge (0 < RoadDistance <= 1.65): small pebbles, wildflowers, ferns & low bushes (0 giant trees/boulders).
                     // - Outer blend (1.65 < RoadDistance <= 3.60): smooth feather from low verge flora/shrubs into full biome canopy.
+                    // - If PropsAvoidRoads is disabled on a non-bridge road cell, allow light overgrown grass/pebbles/debris.
+                    bool isOvergrownRoadCell = cell.IsRoad && !settings.PropsAvoidRoads && propMask < TerrainPaintOverlay.PropMaskAllBiome;
                     bool isNearRoadVerge = !isSandyBeachTile && !isBareGravelOrRockShore &&
-                                           !cell.IsRoad && cell.RoadDistance > 0f && cell.RoadDistance <= 3.60f;
+                                           (isOvergrownRoadCell || (!cell.IsRoad && cell.RoadDistance > 0f && cell.RoadDistance <= 3.60f));
                     float roadVergeBlendT = 1f; // 0 = 100% low roadside verge pool, 1 = 100% full biome pool
-                    if (isNearRoadVerge)
+                    if (isOvergrownRoadCell)
+                    {
+                        roadVergeBlendT = 0f;
+                        expTrees = 0f;
+                        expGrass *= 0.42f;
+                        expRocks *= 0.30f;
+                        expDebris *= 0.25f;
+                    }
+                    else if (isNearRoadVerge)
                     {
                         roadVergeBlendT = cell.RoadDistance <= 1.65f
                             ? 0f
@@ -871,7 +881,10 @@ namespace TSTerrainGenerator.Core
             //    Placed wherever there is open air under the bridge deck (cell.ElevationStep - underStep >= 2)
             //    and strictly socketed so piles NEVER poke above the bridge deck!
             bool hasAirUnderDeck = (cell.ElevationStep - underStep) >= 2;
-            bool shouldPlacePierHere = hasAirUnderDeck && (!isStone || (((gx + gz) & 1) == 0));
+            // Align stone-pier cadence along the bridge span axis so opposite sides of 2-wide bridges pair symmetrically
+            bool runsAlongZ = (openSideMask & ((1 << 1) | (1 << 3))) != 0;
+            int spanCoord = runsAlongZ ? gz : gx;
+            bool shouldPlacePierHere = hasAirUnderDeck && (!isStone || ((spanCoord & 1) == 0));
             if (shouldPlacePierHere && openSideMask != 0)
             {
                 for (int dir = 0; dir < 4; dir++)
@@ -993,169 +1006,6 @@ namespace TSTerrainGenerator.Core
             result.Props.Add(placement);
             uniquePropGuids.Add(placement.AssetId);
             result.DebrisPropCount++;
-        }
-
-        private static void TryPlaceRoadEarthworkProp(
-            TerrainGenerationResult result,
-            ref TerrainCell2x2 cell,
-            int gx,
-            int gz,
-            int w,
-            int d,
-            int seed,
-            HashSet<Guid> uniquePropGuids)
-        {
-            // Bridge Abutment Entrance Bollards / Lanterns right where dry road shoulders meet a 3D bridge!
-            if (cell.RoadDistance <= 1.45f)
-            {
-                bool touchesBridge = false;
-                bool stoneBridgeAdj = false;
-                for (int dz = -1; dz <= 1; dz++)
-                {
-                    int nz = gz + dz;
-                    if ((uint)nz >= (uint)d) continue;
-                    for (int dx = -1; dx <= 1; dx++)
-                    {
-                        if (dx == 0 && dz == 0) continue;
-                        int nx = gx + dx;
-                        if ((uint)nx >= (uint)w) continue;
-                        if (result.Cells[nx, nz].IsBridge)
-                        {
-                            touchesBridge = true;
-                            stoneBridgeAdj = result.Cells[nx, nz].IsStoneBridge;
-                            break;
-                        }
-                    }
-                    if (touchesBridge) break;
-                }
-
-                if (touchesBridge && PerlinNoise2D.Hash01(seed, gx, gz, 887) < 0.65f)
-                {
-                    PropDef abutmentProp = stoneBridgeAdj
-                        ? PropCatalog.RoadStoneBollard
-                        : (PerlinNoise2D.Hash01(seed, gx, gz, 889) < 0.28f
-                            ? PropCatalog.BridgeEntryTorch
-                            : PropCatalog.RoadRopeGuard);
-
-                    float surfY = (cell.ElevationStep + 1) * TerrainGenerationResult.TileStepHeightUnits;
-                    float bx = gx * TerrainGenerationResult.TileFootprintUnits + 1.0f;
-                    float bz = gz * TerrainGenerationResult.TileFootprintUnits + 1.0f;
-                    AddExactStructuralProp(result, abutmentProp, gx, gz, bx, surfY, bz, 0, uniquePropGuids);
-                    result.CellPropCount[gx, gz] = 1;
-                    result.CellPropPreviewCategory[gx, gz] = (byte)PropCategory.Debris;
-                    return;
-                }
-            }
-
-            // Place subtle human-built retaining supports ONLY right at the toe of steep hill cuts
-            // or guard bollards along the upper shoulder of high valley embankments (strictly <= 1 prop/cell).
-            if (cell.RoadDistance > 1.55f)
-                return;
-
-            float effCut = Math.Max(cell.RoadCutDepth, cell.NearbyRoadCut * 0.85f);
-            float effFill = Math.Max(cell.RoadFillHeight, cell.NearbyRoadFill * 0.85f);
-
-            bool isSteepCutToe = effCut >= 1.75f;
-            bool isHighEmbankmentEdge = !isSteepCutToe && effFill >= 1.90f && cell.RoadDistance <= 1.42f;
-            if (!isSteepCutToe && !isHighEmbankmentEdge)
-                return;
-
-            float chance = isSteepCutToe
-                ? (effCut >= 2.8f ? 0.36f : 0.26f)
-                : (effFill >= 2.8f ? 0.24f : 0.16f);
-
-            if (PerlinNoise2D.Hash01(seed, gx, gz, 907) >= chance)
-                return;
-
-            IReadOnlyList<PropDef> pool = isSteepCutToe
-                ? PropCatalog.GetRoadCutRetainingProps(cell.ResolvedBiome, deepCut: effCut >= 2.6f)
-                : PropCatalog.GetRoadEmbankmentGuardProps(cell.ResolvedBiome);
-
-            PropDef chosen = PickWeightedProp(pool, allowLarge: false, allowWideRocks: false, seed, gx, gz, 929);
-            if (chosen == null)
-                return;
-
-            // Detect direction toward adjacent road cell so retaining beams/fences align parallel to the road edge!
-            float dirToRoadX = 0f;
-            float dirToRoadZ = 0f;
-            for (int dz = -1; dz <= 1; dz++)
-            {
-                int nz = gz + dz;
-                if ((uint)nz >= (uint)d) continue;
-                for (int dx = -1; dx <= 1; dx++)
-                {
-                    if (dx == 0 && dz == 0) continue;
-                    int nx = gx + dx;
-                    if ((uint)nx >= (uint)w) continue;
-                    if (result.Cells[nx, nz].IsRoad)
-                    {
-                        float wgt = (dx == 0 || dz == 0) ? 1.5f : 0.7f;
-                        dirToRoadX += dx * wgt;
-                        dirToRoadZ += dz * wgt;
-                    }
-                }
-            }
-
-            float norm = (float)Math.Sqrt(dirToRoadX * dirToRoadX + dirToRoadZ * dirToRoadZ);
-            if (norm > 1e-4f)
-            {
-                dirToRoadX /= norm;
-                dirToRoadZ /= norm;
-            }
-
-            float cellOriginX = gx * TerrainGenerationResult.TileFootprintUnits;
-            float cellOriginZ = gz * TerrainGenerationResult.TileFootprintUnits;
-            float nudge = isSteepCutToe ? -0.18f : 0.22f; // cut support sits snugly against cut face; embankment bollard sits near road crest
-            float jitterX = (PerlinNoise2D.Hash01(seed, gx, gz, 941) * 2f - 1f) * 0.22f;
-            float jitterZ = (PerlinNoise2D.Hash01(seed, gx, gz, 947) * 2f - 1f) * 0.22f;
-
-            float candX = PerlinNoise2D.Clamp(cellOriginX + 1.0f + dirToRoadX * nudge + jitterX, cellOriginX + 0.36f, cellOriginX + 1.64f);
-            float candZ = PerlinNoise2D.Clamp(cellOriginZ + 1.0f + dirToRoadZ * nudge + jitterZ, cellOriginZ + 0.36f, cellOriginZ + 1.64f);
-
-            float surfaceTopY = (cell.ElevationStep + 1) * TerrainGenerationResult.TileStepHeightUnits;
-            float relX = (float)Math.Round(candX * 100f) / 100f;
-            float relZ = (float)Math.Round(candZ * 100f) / 100f;
-            float relY = (float)Math.Round(Math.Max(0f, surfaceTopY + chosen.EmbedY) * 100f) / 100f;
-
-            // Align tangent to road edge (24 discrete 15-degree steps around 360 degrees)
-            byte rot;
-            if (norm > 1e-4f)
-            {
-                // Road tangent vector (-dirToRoadZ, dirToRoadX)
-                float tangAngleDeg = (float)(Math.Atan2(-dirToRoadZ, dirToRoadX) * (180.0 / Math.PI));
-                if (tangAngleDeg < 0f)
-                    tangAngleDeg += 360f;
-                // support beam 1x1 is oriented along Z rather than X -> rotate 90 degrees (+6 steps)
-                int baseCode = (int)Math.Round(tangAngleDeg / 15f) % 24;
-                if (string.Equals(chosen.AssetName, "support beam 1x1", StringComparison.Ordinal))
-                    baseCode = (baseCode + 6) % 24;
-                if (PerlinNoise2D.Hash01(seed, gx, gz, 953) < 0.5f)
-                    baseCode = (baseCode + 12) % 24;
-                rot = (byte)baseCode;
-            }
-            else
-            {
-                rot = (byte)((uint)(PerlinNoise2D.Hash01(seed, gx, gz, 953) * 24f) % 24u);
-            }
-
-            var placement = new PropPlacement
-            {
-                AssetId = chosen.AssetId,
-                GridX = gx,
-                GridZ = gz,
-                RelX = relX,
-                RelY = relY,
-                RelZ = relZ,
-                RotationCode = rot,
-                Category = chosen.Category,
-                AssetName = chosen.AssetName
-            };
-
-            result.Props.Add(placement);
-            uniquePropGuids.Add(placement.AssetId);
-            result.DebrisPropCount++;
-            result.CellPropCount[gx, gz] = 1;
-            result.CellPropPreviewCategory[gx, gz] = (byte)PropCategory.Debris;
         }
 
         private static WaterBodyKind PickPrimaryWaterKind(WaterBodyKind current, WaterBodyKind candidate)
@@ -1313,6 +1163,11 @@ namespace TSTerrainGenerator.Core
             return whole;
         }
 
+        private static readonly PropCategory[] DefaultSpawnOrder =
+        {
+            PropCategory.Trees, PropCategory.Rocks, PropCategory.Debris, PropCategory.Grass
+        };
+
         private static void FillSpawnOrder(PropCategory priority, Span<PropCategory> order)
         {
             if (priority == PropCategory.AllBiome)
@@ -1326,11 +1181,10 @@ namespace TSTerrainGenerator.Core
 
             order[0] = priority;
             int idx = 1;
-            PropCategory[] defaults = { PropCategory.Trees, PropCategory.Rocks, PropCategory.Debris, PropCategory.Grass };
             for (int i = 0; i < 4; i++)
             {
-                if (defaults[i] != priority)
-                    order[idx++] = defaults[i];
+                if (DefaultSpawnOrder[i] != priority)
+                    order[idx++] = DefaultSpawnOrder[i];
             }
         }
 

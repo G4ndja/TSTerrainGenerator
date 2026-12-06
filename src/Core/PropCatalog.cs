@@ -310,23 +310,20 @@ namespace TSTerrainGenerator.Core
             RoadStoneBollard, RuinsRockpile, LavaDebris
         };
 
+        private const int PropCategoryCount = 5;
+        private const int WaterBodyKindCount = 6;
+
         private static readonly PropDef[] EmptyProps = Array.Empty<PropDef>();
         private static readonly PropDef[] AllUniqueProps;
-        private static readonly Dictionary<(BiomeId, PropCategory), PropDef[]> BiomePools;
-        private static readonly Dictionary<(BiomeId, PropCategory), PropDef[]> RoadsideVergePools;
-        private static readonly Dictionary<PropCategory, PropDef[]> WaterPools;
-        private static readonly Dictionary<(BiomeId, PropCategory), PropDef[]> ShorelinePools;
-        private static readonly Dictionary<(WaterBodyKind, PropCategory), PropDef[]> WaterKindShorelinePools;
-        private static readonly Dictionary<(BiomeId, WaterBodyKind), PropDef[]> UnderwaterBedPools;
+        private static readonly PropDef[,][] BiomePoolsArray = new PropDef[BiomeCatalog.BiomeCount, PropCategoryCount][];
+        private static readonly PropDef[,][] RoadsideVergePoolsArray = new PropDef[BiomeCatalog.BiomeCount, PropCategoryCount][];
+        private static readonly PropDef[][] WaterPoolsArray = new PropDef[PropCategoryCount][];
+        private static readonly PropDef[,][] ShorelinePoolsArray = new PropDef[BiomeCatalog.BiomeCount, PropCategoryCount][];
+        private static readonly PropDef[,][] WaterKindShorelinePoolsArray = new PropDef[WaterBodyKindCount, PropCategoryCount][];
+        private static readonly PropDef[,][] UnderwaterBedPoolsArray = new PropDef[BiomeCatalog.BiomeCount, WaterBodyKindCount][];
 
         static PropCatalog()
         {
-            BiomePools = new Dictionary<(BiomeId, PropCategory), PropDef[]>();
-            RoadsideVergePools = new Dictionary<(BiomeId, PropCategory), PropDef[]>();
-            WaterPools = new Dictionary<PropCategory, PropDef[]>();
-            ShorelinePools = new Dictionary<(BiomeId, PropCategory), PropDef[]>();
-            WaterKindShorelinePools = new Dictionary<(WaterBodyKind, PropCategory), PropDef[]>();
-            UnderwaterBedPools = new Dictionary<(BiomeId, WaterBodyKind), PropDef[]>();
 
             // Grassland (Луга): open sunny meadow — flowers, ferns, bushes, rare solitary trees, small field stones
             RegisterBiome(BiomeId.Grassland,
@@ -408,31 +405,31 @@ namespace TSTerrainGenerator.Core
 
             // Water surface floating props (strictly used ONLY on calm Lakes / Swamp-Natural water; NEVER on Rivers/Streams)
             var waterGrass = new[] { LilyPad01, LilyPad02, LilyPad03, LilyFlower };
-            WaterPools[PropCategory.Grass] = waterGrass;
-            WaterPools[PropCategory.AllBiome] = waterGrass;
-            WaterPools[PropCategory.Trees] = EmptyProps;
-            WaterPools[PropCategory.Rocks] = EmptyProps;
-            WaterPools[PropCategory.Debris] = EmptyProps;
+            WaterPoolsArray[(int)PropCategory.Grass] = waterGrass;
+            WaterPoolsArray[(int)PropCategory.AllBiome] = waterGrass;
+            WaterPoolsArray[(int)PropCategory.Trees] = EmptyProps;
+            WaterPoolsArray[(int)PropCategory.Rocks] = EmptyProps;
+            WaterPoolsArray[(int)PropCategory.Debris] = EmptyProps;
 
             // WaterBodyKind-specific shoreline accents (Stream: pebbles/ferns/moss rocks; River: reeds/pebbles/rocks; Lake: reeds/moss rocks/ferns)
-            WaterKindShorelinePools[(WaterBodyKind.Stream, PropCategory.Grass)] = new[] { Fern01, Fern02 };
-            WaterKindShorelinePools[(WaterBodyKind.Stream, PropCategory.Rocks)] = new[] { RockPebbles01, RockSmall, MossRock01 };
-            WaterKindShorelinePools[(WaterBodyKind.River, PropCategory.Grass)] = new[] { SwampReed01, SwampReed02, Fern01 };
-            WaterKindShorelinePools[(WaterBodyKind.River, PropCategory.Rocks)] = new[] { RockPebbles01, RockSmall, MossRock01 };
-            WaterKindShorelinePools[(WaterBodyKind.Lake, PropCategory.Grass)] = new[] { SwampReed01, SwampReed02, Fern01, Fern02 };
-            WaterKindShorelinePools[(WaterBodyKind.Lake, PropCategory.Rocks)] = new[] { MossRock01, RockSmall, RockPebbles01 };
+            WaterKindShorelinePoolsArray[(int)WaterBodyKind.Stream, (int)PropCategory.Grass] = new[] { Fern01, Fern02 };
+            WaterKindShorelinePoolsArray[(int)WaterBodyKind.Stream, (int)PropCategory.Rocks] = new[] { RockPebbles01, RockSmall, MossRock01 };
+            WaterKindShorelinePoolsArray[(int)WaterBodyKind.River, (int)PropCategory.Grass] = new[] { SwampReed01, SwampReed02, Fern01 };
+            WaterKindShorelinePoolsArray[(int)WaterBodyKind.River, (int)PropCategory.Rocks] = new[] { RockPebbles01, RockSmall, MossRock01 };
+            WaterKindShorelinePoolsArray[(int)WaterBodyKind.Lake, (int)PropCategory.Grass] = new[] { SwampReed01, SwampReed02, Fern01, Fern02 };
+            WaterKindShorelinePoolsArray[(int)WaterBodyKind.Lake, (int)PropCategory.Rocks] = new[] { MossRock01, RockSmall, RockPebbles01 };
 
             // Sea Coastline beach pools: washed-up kelp/seaweed, tidepool reefs & sandy pebbles, shells, starfish, barnacles, driftwood & rare shipwrecks!
             // Strictly excludes woodland mushrooms, pinecones, maple leaves, mossy rocks, and mossy forest logs!
-            WaterKindShorelinePools[(WaterBodyKind.Sea, PropCategory.Grass)] = new[] { SeaweedSmall, CoralSmall01, CoralSmall02 };
-            WaterKindShorelinePools[(WaterBodyKind.Sea, PropCategory.Rocks)] = new[] { RockPebbles01, DesertRockPile, RockSmall, ReefRockBottom, ReefRockTop };
-            WaterKindShorelinePools[(WaterBodyKind.Sea, PropCategory.Debris)] = new[]
+            WaterKindShorelinePoolsArray[(int)WaterBodyKind.Sea, (int)PropCategory.Grass] = new[] { SeaweedSmall, CoralSmall01, CoralSmall02 };
+            WaterKindShorelinePoolsArray[(int)WaterBodyKind.Sea, (int)PropCategory.Rocks] = new[] { RockPebbles01, DesertRockPile, RockSmall, ReefRockBottom, ReefRockTop };
+            WaterKindShorelinePoolsArray[(int)WaterBodyKind.Sea, (int)PropCategory.Debris] = new[]
             {
                 ShellsSet03, SeaStarfishDecor, BlueShell02, BlueShell03, ClamMedium, StarfishSmall,
                 Barnacles01, Barnacles02, Root02, WoodPile, CoastalDriftPlank,
                 BrokenBarrel, SunkenAnchorSmall, CoastalShipAnchor, CoastalBeachedBoatBow
             };
-            WaterKindShorelinePools[(WaterBodyKind.Sea, PropCategory.Trees)] = new[] { BushDead01, TreePalm01, TreePalm02 };
+            WaterKindShorelinePoolsArray[(int)WaterBodyKind.Sea, (int)PropCategory.Trees] = new[] { BushDead01, TreePalm01, TreePalm02 };
 
             // Shoreline pools per biome
             foreach (BiomeId biome in Enum.GetValues(typeof(BiomeId)))
@@ -479,22 +476,33 @@ namespace TSTerrainGenerator.Core
             var unique = new List<PropDef>(128);
             void Collect(IEnumerable<PropDef> list)
             {
+                if (list == null)
+                    return;
                 foreach (var p in list)
                     if (seen.Add(p.Guid))
                         unique.Add(p);
             }
 
-            foreach (var kv in BiomePools) Collect(kv.Value);
-            foreach (var kv in WaterPools) Collect(kv.Value);
-            foreach (var kv in ShorelinePools) Collect(kv.Value);
-            foreach (var kv in WaterKindShorelinePools) Collect(kv.Value);
+            void Collect2D(PropDef[,][] table)
+            {
+                int d0 = table.GetLength(0);
+                int d1 = table.GetLength(1);
+                for (int i = 0; i < d0; i++)
+                    for (int j = 0; j < d1; j++)
+                        Collect(table[i, j]);
+            }
+
+            Collect2D(BiomePoolsArray);
+            for (int i = 0; i < WaterPoolsArray.Length; i++) Collect(WaterPoolsArray[i]);
+            Collect2D(ShorelinePoolsArray);
+            Collect2D(WaterKindShorelinePoolsArray);
 
             // Curated underwater riverbed / lakebed / seabed pools (pebbles, weeds, seaweed, shells, sunken roots/logs, rare relics)
             BuildUnderwaterBedPools();
-            foreach (var kv in UnderwaterBedPools) Collect(kv.Value);
+            Collect2D(UnderwaterBedPoolsArray);
 
             BuildRoadsideVergePools();
-            foreach (var kv in RoadsideVergePools) Collect(kv.Value);
+            Collect2D(RoadsideVergePoolsArray);
 
             Collect(AllBridgeStructuralProps);
             Collect(AllStackablePineParts);
@@ -529,6 +537,14 @@ namespace TSTerrainGenerator.Core
                 CoralSmall01, CoralSmall02, ReefRockTop, ReefRockBottom,
                 ShellsSet03, ClamMedium, BlueShell02, BlueShell03, StarfishSmall, SeaStarfishDecor, Barnacles01, Barnacles02,
                 SunkenAnchorSmall, SunkenClamChest, BrokenBarrel, Skeleton01
+            };
+
+            var seaColdCoastal = new[]
+            {
+                RockPebbles01, RockSmall, SeaweedSmall, SeaweedMedium,
+                ReefRockTop, ReefRockBottom,
+                ShellsSet03, ClamMedium, BlueShell02, Barnacles01, Barnacles02,
+                SunkenAnchorSmall, BrokenBarrel, PineChopped, BonePile01
             };
 
             var volcanicBed = new[]
@@ -579,10 +595,13 @@ namespace TSTerrainGenerator.Core
                             pool = volcanicBed;
                             break;
                         case BiomeId.Snow:
-                            pool = isMarine ? seaCoastal : snowBed;
+                            pool = isMarine ? seaColdCoastal : snowBed;
                             break;
                         case BiomeId.Taiga:
-                            pool = wk == WaterBodyKind.Sea ? seaCoastal : taigaBed;
+                            pool = wk == WaterBodyKind.Sea ? seaColdCoastal : taigaBed;
+                            break;
+                        case BiomeId.RockyHighlands:
+                            pool = isMarine ? seaColdCoastal : (wk == WaterBodyKind.Stream ? streamTemperate : wk == WaterBodyKind.River ? riverTemperate : lakeTemperate);
                             break;
                         case BiomeId.Aberration:
                             pool = aberrationBed;
@@ -601,56 +620,69 @@ namespace TSTerrainGenerator.Core
                             break;
                     }
 
-                    UnderwaterBedPools[(biome, wk)] = pool;
+                    UnderwaterBedPoolsArray[(int)biome, (int)wk] = pool;
                 }
             }
         }
 
         private static void RegisterBiome(BiomeId biome, PropDef[] trees, PropDef[] grass, PropDef[] rocks, PropDef[] debris)
         {
-            BiomePools[(biome, PropCategory.Trees)] = trees;
-            BiomePools[(biome, PropCategory.Grass)] = grass;
-            BiomePools[(biome, PropCategory.Rocks)] = rocks;
-            BiomePools[(biome, PropCategory.Debris)] = debris;
+            int bi = (int)biome;
+            BiomePoolsArray[bi, (int)PropCategory.Trees] = trees;
+            BiomePoolsArray[bi, (int)PropCategory.Grass] = grass;
+            BiomePoolsArray[bi, (int)PropCategory.Rocks] = rocks;
+            BiomePoolsArray[bi, (int)PropCategory.Debris] = debris;
 
             var all = new List<PropDef>(trees.Length + grass.Length + rocks.Length + debris.Length);
             all.AddRange(trees);
             all.AddRange(grass);
             all.AddRange(rocks);
             all.AddRange(debris);
-            BiomePools[(biome, PropCategory.AllBiome)] = all.ToArray();
+            BiomePoolsArray[bi, (int)PropCategory.AllBiome] = all.ToArray();
         }
 
         private static void RegisterShoreline(BiomeId biome, PropDef[] trees, PropDef[] grass, PropDef[] rocks, PropDef[] debris)
         {
-            ShorelinePools[(biome, PropCategory.Trees)] = trees;
-            ShorelinePools[(biome, PropCategory.Grass)] = grass;
-            ShorelinePools[(biome, PropCategory.Rocks)] = rocks;
-            ShorelinePools[(biome, PropCategory.Debris)] = debris;
+            int bi = (int)biome;
+            ShorelinePoolsArray[bi, (int)PropCategory.Trees] = trees;
+            ShorelinePoolsArray[bi, (int)PropCategory.Grass] = grass;
+            ShorelinePoolsArray[bi, (int)PropCategory.Rocks] = rocks;
+            ShorelinePoolsArray[bi, (int)PropCategory.Debris] = debris;
 
             var all = new List<PropDef>(trees.Length + grass.Length + rocks.Length + debris.Length);
             all.AddRange(trees);
             all.AddRange(grass);
             all.AddRange(rocks);
             all.AddRange(debris);
-            ShorelinePools[(biome, PropCategory.AllBiome)] = all.ToArray();
+            ShorelinePoolsArray[bi, (int)PropCategory.AllBiome] = all.ToArray();
         }
 
         public static IReadOnlyList<PropDef> GetAllUniquePropDefs() => AllUniqueProps;
 
         public static IReadOnlyList<PropDef> GetPropsForBiome(BiomeId biome, PropCategory category)
         {
-            return BiomePools.TryGetValue((biome, category), out var arr) ? arr : EmptyProps;
+            int bi = (int)biome;
+            int ci = (int)category;
+            if ((uint)bi < BiomeCatalog.BiomeCount && (uint)ci < PropCategoryCount)
+                return BiomePoolsArray[bi, ci] ?? EmptyProps;
+            return EmptyProps;
         }
 
         public static IReadOnlyList<PropDef> GetWaterProps(PropCategory category = PropCategory.AllBiome)
         {
-            return WaterPools.TryGetValue(category, out var arr) ? arr : EmptyProps;
+            int ci = (int)category;
+            if ((uint)ci < PropCategoryCount)
+                return WaterPoolsArray[ci] ?? EmptyProps;
+            return EmptyProps;
         }
 
         public static IReadOnlyList<PropDef> GetShorelineProps(BiomeId biome, PropCategory category = PropCategory.AllBiome)
         {
-            return ShorelinePools.TryGetValue((biome, category), out var arr) ? arr : EmptyProps;
+            int bi = (int)biome;
+            int ci = (int)category;
+            if ((uint)bi < BiomeCatalog.BiomeCount && (uint)ci < PropCategoryCount)
+                return ShorelinePoolsArray[bi, ci] ?? EmptyProps;
+            return EmptyProps;
         }
 
         public static IReadOnlyList<PropDef> GetShorelinePropsForWaterKind(
@@ -659,10 +691,25 @@ namespace TSTerrainGenerator.Core
             PropCategory category)
         {
             // Keep Volcanic & Aberration thematic even along streams/rivers/lakes
-            if (biome != BiomeId.Volcanic && biome != BiomeId.Aberration &&
-                WaterKindShorelinePools.TryGetValue((waterKind, category), out var specific))
+            if (biome != BiomeId.Volcanic && biome != BiomeId.Aberration)
             {
-                return specific;
+                // Cold / northern / rocky coasts should NOT spawn tropical palm trees or tropical coral
+                bool suppressTropicalMarine =
+                    waterKind == WaterBodyKind.Sea &&
+                    (category == PropCategory.Trees || category == PropCategory.Grass) &&
+                    (biome == BiomeId.Snow || biome == BiomeId.Taiga || biome == BiomeId.RockyHighlands);
+
+                if (!suppressTropicalMarine)
+                {
+                    int wi = (int)waterKind;
+                    int ci = (int)category;
+                    if ((uint)wi < WaterBodyKindCount && (uint)ci < PropCategoryCount)
+                    {
+                        var specific = WaterKindShorelinePoolsArray[wi, ci];
+                        if (specific != null)
+                            return specific;
+                    }
+                }
             }
             return GetShorelineProps(biome, category);
         }
@@ -670,7 +717,11 @@ namespace TSTerrainGenerator.Core
         public static IReadOnlyList<PropDef> GetUnderwaterBedProps(BiomeId biome, WaterBodyKind waterKind)
         {
             WaterBodyKind effectiveKind = waterKind == WaterBodyKind.None ? WaterBodyKind.River : waterKind;
-            return UnderwaterBedPools.TryGetValue((biome, effectiveKind), out var arr) ? arr : EmptyProps;
+            int bi = (int)biome;
+            int wi = (int)effectiveKind;
+            if ((uint)bi < BiomeCatalog.BiomeCount && (uint)wi < WaterBodyKindCount)
+                return UnderwaterBedPoolsArray[bi, wi] ?? EmptyProps;
+            return EmptyProps;
         }
 
         private static void BuildRoadsideVergePools()
@@ -765,21 +816,23 @@ namespace TSTerrainGenerator.Core
                         break;
                 }
 
-                RoadsideVergePools[(biome, PropCategory.Trees)] = vergeBushes;
-                RoadsideVergePools[(biome, PropCategory.Grass)] = vergeFlora;
-                RoadsideVergePools[(biome, PropCategory.Rocks)] = vergePebbles;
-                RoadsideVergePools[(biome, PropCategory.Debris)] = vergeDebris;
+                int bi = (int)biome;
+                RoadsideVergePoolsArray[bi, (int)PropCategory.Trees] = vergeBushes;
+                RoadsideVergePoolsArray[bi, (int)PropCategory.Grass] = vergeFlora;
+                RoadsideVergePoolsArray[bi, (int)PropCategory.Rocks] = vergePebbles;
+                RoadsideVergePoolsArray[bi, (int)PropCategory.Debris] = vergeDebris;
 
                 var all = new List<PropDef>(vergeBushes.Length + vergeFlora.Length + vergePebbles.Length + vergeDebris.Length);
                 all.AddRange(vergeBushes);
                 all.AddRange(vergeFlora);
                 all.AddRange(vergePebbles);
                 all.AddRange(vergeDebris);
-                RoadsideVergePools[(biome, PropCategory.AllBiome)] = all.ToArray();
+                RoadsideVergePoolsArray[bi, (int)PropCategory.AllBiome] = all.ToArray();
             }
         }
 
         private static readonly PropDef[] SeaSandSurfGrass = { SeaweedSmall, CoralSmall01, CoralSmall02 };
+        private static readonly PropDef[] ColdSeaSandSurfGrass = { SeaweedSmall };
         private static readonly PropDef[] SeaSandRocksSurf = { RockPebbles01, DesertRockPile, RockSmall, ReefRockBottom, ReefRockTop };
         private static readonly PropDef[] SeaSandRocksDry = { RockPebbles01, DesertRockPile, RockSmall };
         private static readonly PropDef[] SeaSandDebrisSurf =
@@ -810,6 +863,7 @@ namespace TSTerrainGenerator.Core
         {
             bool isMarine = waterKind == WaterBodyKind.Sea;
             bool isTropical = biome == BiomeId.Jungle || biome == BiomeId.Desert;
+            bool isColdCoast = biome == BiomeId.Snow || biome == BiomeId.Taiga || biome == BiomeId.RockyHighlands;
 
             switch (category)
             {
@@ -820,7 +874,7 @@ namespace TSTerrainGenerator.Core
 
                 case PropCategory.Grass:
                     if (isMarine)
-                        return shoreDistance <= 3.2f ? SeaSandSurfGrass : EmptyProps;
+                        return shoreDistance <= 3.2f ? (isColdCoast ? ColdSeaSandSurfGrass : SeaSandSurfGrass) : EmptyProps;
                     return shoreDistance <= 1.85f ? FreshSandEdgeGrass : EmptyProps;
 
                 case PropCategory.Rocks:
@@ -840,7 +894,11 @@ namespace TSTerrainGenerator.Core
 
         public static IReadOnlyList<PropDef> GetRoadsideVergeProps(BiomeId biome, PropCategory category)
         {
-            return RoadsideVergePools.TryGetValue((biome, category), out var arr) ? arr : EmptyProps;
+            int bi = (int)biome;
+            int ci = (int)category;
+            if ((uint)bi < BiomeCatalog.BiomeCount && (uint)ci < PropCategoryCount)
+                return RoadsideVergePoolsArray[bi, ci] ?? EmptyProps;
+            return EmptyProps;
         }
 
         public static IReadOnlyList<PropDef> GetRoadCutRetainingProps(BiomeId biome, bool deepCut)

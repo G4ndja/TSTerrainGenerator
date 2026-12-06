@@ -195,8 +195,13 @@ namespace TSTerrainGenerator.Core
             BiomeNoiseScale = PerlinNoise2D.Clamp(BiomeNoiseScale, 3f, 160f);
             BiomeMixBalance = PerlinNoise2D.Clamp01(BiomeMixBalance);
             BiomeTransitionSharpness = PerlinNoise2D.Clamp01(BiomeTransitionSharpness);
-            GradientAngleDegrees = ((GradientAngleDegrees % 360f) + 360f) % 360f;
+            if (float.IsNaN(GradientAngleDegrees) || float.IsInfinity(GradientAngleDegrees))
+                GradientAngleDegrees = 45f;
+            else
+                GradientAngleDegrees = ((GradientAngleDegrees % 360f) + 360f) % 360f;
 
+            uint allValidBiomesMask = (1u << BiomeCatalog.BiomeCount) - 1u;
+            MultiBiomeEnabledMask &= allValidBiomesMask;
             if (MultiBiomeEnabledMask == 0u)
                 MultiBiomeEnabledMask = DefaultMultiBiomeMask;
 

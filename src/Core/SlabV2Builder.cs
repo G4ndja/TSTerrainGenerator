@@ -30,7 +30,7 @@ namespace TSTerrainGenerator.Core
     /// Serializes BOTH 2x2 Tiles and Props natively into V2 Slabs:
     /// - Tile Layouts are always emitted BEFORE Prop Layouts so RoughBoundsInfo.Origin & TileStep=(2,2) stay tile-anchored.
     /// - Pos54Bits10 stores UNSIGNED 18-bit fixed-point (0.01u); (minX, minY, minZ) is computed across ALL tiles & props per slab.
-    /// - Spatial 32x32 sector-aligned chunking with adaptive byte-budget splitting (<= 28,500 B target, strictly <= 30,720 B)
+    /// - Spatial 24x24 sector-aligned chunking with adaptive byte-budget splitting (<= 27,500 B target, strictly <= 30,720 B)
     ///   guarantees massive 256x256 maps with dense biome props never exceed TaleSpire's 30 KB clipboard limit.
     /// </summary>
     public static class SlabV2Builder
@@ -44,11 +44,30 @@ namespace TSTerrainGenerator.Core
         public const int LayoutStructSize = 20;          // 16B ContentGuid + 2B AssetCount + 2B padding
         public const int AssetStructSize = 8;            // 8B Pos54Bits10
 
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte[]> TileGuidBytesCache =
+            new System.Collections.Concurrent.ConcurrentDictionary<string, byte[]>(StringComparer.Ordinal);
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, byte[]> PropGuidBytesCache =
+            new System.Collections.Concurrent.ConcurrentDictionary<Guid, byte[]>();
+
+        private static byte[] GetTileGuidBytes(string guidStr)
+        {
+            return TileGuidBytesCache.GetOrAdd(guidStr, s => Guid.Parse(s).ToByteArray());
+        }
+
+        private static byte[] GetPropGuidBytes(Guid guid)
+        {
+            return PropGuidBytesCache.GetOrAdd(guid, g => g.ToByteArray());
+        }
+
         public static ulong EncodePos54Bits10(float x, float y, float z, ushort tenBitsRotation)
         {
-            uint ix = (uint)((int)Math.Round(Math.Max(0f, x) * 100f) & 0x3FFFF);
-            uint iy = (uint)((int)Math.Round(Math.Max(0f, y) * 100f) & 0x3FFFF);
-            uint iz = (uint)((int)Math.Round(Math.Max(0f, z) * 100f) & 0x3FFFF);
+            float sx = float.IsNaN(x) || float.IsInfinity(x) ? 0f : x;
+            float sy = float.IsNaN(y) || float.IsInfinity(y) ? 0f : y;
+            float sz = float.IsNaN(z) || float.IsInfinity(z) ? 0f : z;
+
+            uint ix = (uint)Math.Clamp((long)Math.Round(Math.Max(0.0, sx * 100.0)), 0L, 0x3FFFFL);
+            uint iy = (uint)Math.Clamp((long)Math.Round(Math.Max(0.0, sy * 100.0)), 0L, 0x3FFFFL);
+            uint iz = (uint)Math.Clamp((long)Math.Round(Math.Max(0.0, sz * 100.0)), 0L, 0x3FFFFL);
             ulong rot = (ulong)(tenBitsRotation & 0x3FFu);
 
             return (ulong)ix
@@ -110,15 +129,15 @@ namespace TSTerrainGenerator.Core
                 if (p.RelZ > maxZ) maxZ = p.RelZ;
             }
 
-            // Group tiles first (keeping exact insertion order)
-            var tileGroups = new Dictionary<string, List<PlacedTile2x2>>(StringComparer.OrdinalIgnoreCase);
-            var orderedTileGuids = new List<string>();
+            // Group tiles first (keeping exact insertion order; catalog GUIDs are canonical lowercase)
+            var tileGroups = new Dictionary<string, List<PlacedTile2x2>>(StringComparer.Ordinal);
+            var orderedTileGuids = new List<string>(16);
             for (int i = 0; i < tileCount; i++)
             {
                 var t = tiles[i];
                 if (!tileGroups.TryGetValue(t.TileGuid, out var list))
                 {
-                    list = new List<PlacedTile2x2>();
+                    list = new List<PlacedTile2x2>(64);
                     tileGroups[t.TileGuid] = list;
                     orderedTileGuids.Add(t.TileGuid);
                 }
@@ -127,13 +146,13 @@ namespace TSTerrainGenerator.Core
 
             // Group props second (so Tile layouts always precede Prop layouts in the V2 Slab header)
             var propGroups = new Dictionary<Guid, List<PropPlacement>>();
-            var orderedPropGuids = new List<Guid>();
+            var orderedPropGuids = new List<Guid>(32);
             for (int i = 0; i < propCount; i++)
             {
                 var p = props[i];
                 if (!propGroups.TryGetValue(p.AssetId, out var list))
                 {
-                    list = new List<PropPlacement>();
+                    list = new List<PropPlacement>(32);
                     propGroups[p.AssetId] = list;
                     orderedPropGuids.Add(p.AssetId);
                 }
@@ -141,10 +160,26 @@ namespace TSTerrainGenerator.Core
             }
 
             int layoutCount = orderedTileGuids.Count + orderedPropGuids.Count;
-            int expectedBytes = 10 + layoutCount * LayoutStructSize + totalAssets * AssetStructSize;
+            if (layoutCount > ushort.MaxValue)
+                throw new ArgumentOutOfRangeException(nameof(tiles), $"Single V2 Slab cannot exceed {ushort.MaxValue} layouts (got {layoutCount}). Use BuildChunkedSlabs.");
 
-            byte[] uncompressed;
-            using (var ms = new MemoryStream(expectedBytes))
+            for (int i = 0; i < orderedTileGuids.Count; i++)
+            {
+                int cnt = tileGroups[orderedTileGuids[i]].Count;
+                if (cnt > ushort.MaxValue)
+                    throw new ArgumentOutOfRangeException(nameof(tiles), $"Single V2 Slab layout cannot exceed {ushort.MaxValue} instances (got {cnt}). Use BuildChunkedSlabs.");
+            }
+            for (int i = 0; i < orderedPropGuids.Count; i++)
+            {
+                int cnt = propGroups[orderedPropGuids[i]].Count;
+                if (cnt > ushort.MaxValue)
+                    throw new ArgumentOutOfRangeException(nameof(props), $"Single V2 Slab prop layout cannot exceed {ushort.MaxValue} instances (got {cnt}). Use BuildChunkedSlabs.");
+            }
+
+            int expectedBytes = 10 + layoutCount * LayoutStructSize + totalAssets * AssetStructSize;
+            byte[] uncompressed = new byte[expectedBytes];
+
+            using (var ms = new MemoryStream(uncompressed, writable: true))
             using (var bw = new BinaryWriter(ms))
             {
                 bw.Write(MagicNumber);
@@ -157,8 +192,7 @@ namespace TSTerrainGenerator.Core
                 for (int i = 0; i < orderedTileGuids.Count; i++)
                 {
                     string guidStr = orderedTileGuids[i];
-                    byte[] guidBytes = Guid.Parse(guidStr).ToByteArray();
-                    bw.Write(guidBytes);
+                    bw.Write(GetTileGuidBytes(guidStr));
                     bw.Write((ushort)tileGroups[guidStr].Count);
                     bw.Write((ushort)0);
                 }
@@ -167,7 +201,7 @@ namespace TSTerrainGenerator.Core
                 for (int i = 0; i < orderedPropGuids.Count; i++)
                 {
                     Guid guid = orderedPropGuids[i];
-                    bw.Write(guid.ToByteArray());
+                    bw.Write(GetPropGuidBytes(guid));
                     bw.Write((ushort)propGroups[guid].Count);
                     bw.Write((ushort)0);
                 }
@@ -203,7 +237,6 @@ namespace TSTerrainGenerator.Core
                 }
 
                 bw.Flush();
-                uncompressed = ms.ToArray();
             }
 
             byte[] compressed;
@@ -232,8 +265,8 @@ namespace TSTerrainGenerator.Core
 
         /// <summary>
         /// Builds one or more V2 Slab payloads from tiles and optional props.
-        /// Keeps tiles and props together in 32x32 spatial blocks (64x64 units), and adaptively splits any block
-        /// whose compressed GZip payload exceeds 28,500 bytes so every chunk stays strictly <= 30,720 bytes.
+        /// Keeps tiles and props together in 24x24 spatial blocks (48x48 units), and adaptively splits any block
+        /// whose compressed GZip payload exceeds 27,500 bytes so every chunk stays strictly <= 30,720 bytes.
         /// </summary>
         public static List<BuiltSlabV2Payload> BuildChunkedSlabs(
             IReadOnlyList<PlacedTile2x2> tiles,

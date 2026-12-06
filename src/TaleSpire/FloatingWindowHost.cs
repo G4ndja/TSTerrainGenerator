@@ -87,6 +87,13 @@ namespace TSTerrainGenerator.TaleSpire
 
                 _panelView?.RebuildForLanguageChange();
                 _expandedModalView?.RebuildForLanguageChange();
+                if (IsExpandedMapOpen && _expandedModalView != null && _panelView?.CurrentResult != null)
+                {
+                    _expandedModalView.RefreshFromTerrain(
+                        _panelView.CurrentResult,
+                        _panelView.PreviewTexture,
+                        _panelView.CurrentPreviewMode);
+                }
             }
             catch (Exception ex)
             {
@@ -98,14 +105,19 @@ namespace TSTerrainGenerator.TaleSpire
         {
             TaleSpireTerrainBridge.OnChunkProgressMessage = null;
 
+            var prevContainer = _mountedContainer;
             if (_dockTriggerRoot != null)
             {
+                _dockTriggerRoot.transform.SetParent(null, false);
                 UnityEngine.Object.Destroy(_dockTriggerRoot);
                 _dockTriggerRoot = null;
+                _dockContent = null;
             }
+            prevContainer?.RequestIconUpdate();
 
             if (_expandedModalRoot != null)
             {
+                _expandedModalView?.OnModalHidden();
                 UnityEngine.Object.Destroy(_expandedModalRoot);
                 _expandedModalRoot = null;
                 _expandedModalView = null;
@@ -117,6 +129,9 @@ namespace TSTerrainGenerator.TaleSpire
                 _windowRoot = null;
                 _panelView = null;
             }
+
+            _mountedGui = null;
+            _mountedContainer = null;
         }
 
         public bool EnsureMounted()
@@ -223,11 +238,12 @@ namespace TSTerrainGenerator.TaleSpire
                     winCanvas.sortingOrder = 52;
                     _windowRoot.AddComponent<GraphicRaycaster>();
 
-                    TaleSpireTerrainBridge.OnChunkProgressMessage = msg =>
+                    TaleSpireTerrainBridge.OnChunkProgressMessage = (msg, isError) =>
                     {
-                        _panelView?.SetStatus(msg, UiTheme.Teal);
+                        Color col = isError ? UiTheme.Amber : UiTheme.Teal;
+                        _panelView?.SetStatus(msg, col);
                         if (_expandedModalRoot != null && _expandedModalRoot.activeSelf)
-                            _expandedModalView?.SetStatus(msg, UiTheme.Teal);
+                            _expandedModalView?.SetStatus(msg, col);
                     };
 
                     _panelView = _windowRoot.AddComponent<TerrainGeneratorPanelView>();
@@ -244,13 +260,35 @@ namespace TSTerrainGenerator.TaleSpire
 
                     _windowRoot.SetActive(false);
                 }
+                else if (_mountedContainer != targetContainer && _windowRoot != null)
+                {
+                    // Reposition the floating side-panel cleanly when the user switches DockSide (Left <-> Right)
+                    var parentRt = GetCanvasRoot(gui);
+                    if (parentRt != null)
+                    {
+                        var rt = _windowRoot.GetComponent<RectTransform>();
+                        Rect parentRect = parentRt.rect;
+                        DockSide side = _dockSideProvider != null ? _dockSideProvider() : DockSide.Right;
+                        float halfCanvasW = parentRect.width > 120f ? parentRect.width * 0.5f : 960f;
+                        float winW = rt.sizeDelta.x > 1f ? rt.sizeDelta.x : 440f;
+                        const float sideMargin = 58f;
+                        float parkedX = side == DockSide.Left
+                            ? (-halfCanvasW + winW * 0.5f + sideMargin)
+                            : (halfCanvasW - winW * 0.5f - sideMargin);
+                        rt.anchoredPosition = new Vector2(parkedX, rt.anchoredPosition.y);
+                    }
+                }
 
+                var previousContainer = _mountedContainer;
                 if (_dockTriggerRoot != null)
                 {
+                    _dockTriggerRoot.transform.SetParent(null, false);
                     UnityEngine.Object.Destroy(_dockTriggerRoot);
                     _dockTriggerRoot = null;
                     _dockContent = null;
                 }
+                if (previousContainer != null && previousContainer != targetContainer)
+                    previousContainer.RequestIconUpdate();
 
                 if (targetContainer != null)
                 {
@@ -291,6 +329,7 @@ namespace TSTerrainGenerator.TaleSpire
             }
             catch (Exception ex)
             {
+                TaleSpireTerrainBridge.OnChunkProgressMessage = null;
                 if (_expandedModalRoot != null)
                 {
                     UnityEngine.Object.Destroy(_expandedModalRoot);
@@ -303,6 +342,8 @@ namespace TSTerrainGenerator.TaleSpire
                     _windowRoot = null;
                     _panelView = null;
                 }
+                _mountedGui = null;
+                _mountedContainer = null;
                 _logger?.LogError($"Failed to mount floating terrain generator window: {ex}");
                 return false;
             }
@@ -352,6 +393,7 @@ namespace TSTerrainGenerator.TaleSpire
         {
             if (_expandedModalRoot != null && _expandedModalRoot.activeSelf)
             {
+                _expandedModalView?.OnModalHidden();
                 _expandedModalRoot.SetActive(false);
                 _onSaveSettings?.Invoke();
             }
@@ -425,13 +467,8 @@ namespace TSTerrainGenerator.TaleSpire
             if (_panelView == null)
                 return;
 
-            bool ok = _panelView.GenerateTerrainOnBoard(out string msg);
-            Color statusColor = ok ? UiTheme.Emerald : UiTheme.Amber;
-            Plugin.EnqueueMainThread(() =>
-            {
-                if (_expandedModalView != null)
-                    _expandedModalView.SetStatus(msg, statusColor);
-            });
+            _panelView.GenerateTerrainOnBoard(out string msg, out Color statusColor);
+            _expandedModalView?.SetStatus(msg, statusColor);
         }
 
         private static RectTransform GetCanvasRoot(GUIManager gui)

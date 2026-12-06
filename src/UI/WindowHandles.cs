@@ -22,8 +22,12 @@ namespace TSTerrainGenerator.UI
             _parentRect = TargetWindow.parent as RectTransform;
             if (_parentRect == null) return;
 
-            if (RectTransformUtility.ScreenPointToLocalPointInRectangle(_parentRect, eventData.position, eventData.pressEventCamera, out var localPoint))
-                _pointerOffset = TargetWindow.anchoredPosition - localPoint;
+            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(_parentRect, eventData.position, eventData.pressEventCamera, out var localPoint))
+            {
+                _parentRect = null;
+                return;
+            }
+            _pointerOffset = TargetWindow.anchoredPosition - localPoint;
         }
 
         public void OnDrag(PointerEventData eventData)
@@ -74,7 +78,11 @@ namespace TSTerrainGenerator.UI
             _parentRect = TargetWindow.parent as RectTransform;
             if (_parentRect == null) return;
 
-            RectTransformUtility.ScreenPointToLocalPointInRectangle(_parentRect, eventData.position, eventData.pressEventCamera, out _startPointerLocal);
+            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(_parentRect, eventData.position, eventData.pressEventCamera, out _startPointerLocal))
+            {
+                _parentRect = null;
+                return;
+            }
             _startSize = TargetWindow.sizeDelta;
             _startPos = TargetWindow.anchoredPosition;
         }

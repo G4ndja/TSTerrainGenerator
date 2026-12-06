@@ -18,7 +18,7 @@ namespace TSTerrainGenerator
     {
         public const string PluginGuid = "com.g4ndja.talespire.terraingenerator";
         public const string PluginName = "TSTerrainGenerator";
-        public const string PluginVersion = "1.0.0";
+        public const string PluginVersion = "1.0.1";
         public const string StorageFolderName = "TSTerrainGenerator";
 
         private static readonly ConcurrentQueue<Action> MainThreadQueue = new ConcurrentQueue<Action>();
@@ -36,6 +36,8 @@ namespace TSTerrainGenerator
         private Sprite _tabIcon;
         private FloatingWindowHost _windowHost;
         private float _nextMountCheckTime;
+        private EventHandler _dockSideChangedHandler;
+        private EventHandler _uiLanguageChangedHandler;
 
         public static void EnqueueMainThread(Action action)
         {
@@ -86,14 +88,16 @@ namespace TSTerrainGenerator
                 SaveSettings,
                 ToggleUiLanguage);
 
-            _dockSide.SettingChanged += (_, __) => EnqueueMainThread(() => _windowHost.EnsureMounted());
-            _uiLanguage.SettingChanged += (_, __) => EnqueueMainThread(() =>
+            _dockSideChangedHandler = (_, __) => EnqueueMainThread(() => _windowHost?.EnsureMounted());
+            _uiLanguageChangedHandler = (_, __) => EnqueueMainThread(() =>
             {
                 Loc.Current = _uiLanguage.Value;
                 if (_settings != null)
                     _settings.Language = _uiLanguage.Value;
                 _windowHost?.RefreshLanguage();
             });
+            _dockSide.SettingChanged += _dockSideChangedHandler;
+            _uiLanguage.SettingChanged += _uiLanguageChangedHandler;
 
             GUIManager.OnGUIManagerInitalized += OnGuiManagerInitialized;
             SceneManager.sceneLoaded += OnSceneLoaded;
@@ -106,10 +110,33 @@ namespace TSTerrainGenerator
 
         private void OnDestroy()
         {
+            if (_dockSide != null && _dockSideChangedHandler != null)
+                _dockSide.SettingChanged -= _dockSideChangedHandler;
+            if (_uiLanguage != null && _uiLanguageChangedHandler != null)
+                _uiLanguage.SettingChanged -= _uiLanguageChangedHandler;
+
             GUIManager.OnGUIManagerInitalized -= OnGuiManagerInitialized;
             SceneManager.sceneLoaded -= OnSceneLoaded;
+
             _windowHost?.Shutdown();
+            TaleSpireTerrainBridge.Shutdown();
             InjectionFlagHelper.Shutdown();
+
+            if (_tabIcon != null)
+            {
+                if (_tabIcon.texture != null)
+                    Destroy(_tabIcon.texture);
+                Destroy(_tabIcon);
+                _tabIcon = null;
+            }
+
+            while (MainThreadQueue.TryDequeue(out _))
+            {
+            }
+
+            if (Instance == this)
+                Instance = null;
+            LogSource = null;
         }
 
         private void OnGuiManagerInitialized()
@@ -232,11 +259,15 @@ namespace TSTerrainGenerator
             try
             {
                 var current = UnityEngine.EventSystems.EventSystem.current?.currentSelectedGameObject;
-                if (current != null &&
-                    (current.GetComponent<TMPro.TMP_InputField>() != null ||
-                     current.GetComponent<UnityEngine.UI.InputField>() != null))
+                if (current != null)
                 {
-                    return true;
+                    var tmpInput = current.GetComponent<TMPro.TMP_InputField>();
+                    if (tmpInput != null && tmpInput.isFocused)
+                        return true;
+
+                    var legacyInput = current.GetComponent<UnityEngine.UI.InputField>();
+                    if (legacyInput != null && legacyInput.isFocused)
+                        return true;
                 }
             }
             catch

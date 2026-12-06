@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using BepInEx.Logging;
+using TaleSpire.Ui;
 using TMPro;
 using TSTerrainGenerator.Core;
 using TSTerrainGenerator.TaleSpire;
@@ -34,12 +35,15 @@ namespace TSTerrainGenerator.UI
         private TerrainGenerationResult _currentResult;
         private Texture2D _sharedTexture;
         private Texture2D _ownedPreviewTexture;
+        private RgbColor[] _ownedRgbBuffer;
+        private Color32[] _ownedColorBuffer;
         private ScrollRect _paletteScroll;
 
         private bool _uiBuilt;
         private bool _suppressCallbacks;
         private bool _rebuildDirty;
         private float _nextRebuildTime;
+        private bool _strokeChangedAnyCell;
 
         private PaintToolMode _activeTool = PaintToolMode.None;
         private PreviewRenderMode _previewMode = PreviewRenderMode.BiomeAndRelief;
@@ -185,9 +189,14 @@ namespace TSTerrainGenerator.UI
 
             BuildUi();
 
+            // Rebuild layout BEFORE SetTexture/RestoreViewState so viewport rect has final dimensions and pan isn't clamped to (0,0)
+            LayoutRebuilder.ForceRebuildLayoutImmediate(rootRt);
+
             if (_currentResult != null && _mapCanvas != null)
             {
-                Texture2D displayTex = _sharedTexture ?? RenderOwnedPreviewTexture(_currentResult, _previewMode);
+                Texture2D displayTex = _sharedTexture != null
+                    ? _sharedTexture
+                    : RenderOwnedPreviewTexture(_currentResult, _previewMode);
                 _mapCanvas.SetTexture(displayTex, _currentResult.Width2x2, _currentResult.Depth2x2);
                 _mapCanvas.RestoreViewState(savedZoom, savedPan);
             }
@@ -197,9 +206,13 @@ namespace TSTerrainGenerator.UI
             UpdateCursorInfoBar(-1, -1, false);
             UpdateBoardStatusIfIdle();
 
-            LayoutRebuilder.ForceRebuildLayoutImmediate(rootRt);
             if (_paletteScroll != null)
                 _paletteScroll.verticalNormalizedPosition = savedScroll;
+        }
+
+        public void OnModalHidden()
+        {
+            _sharedTexture = null;
         }
 
         /// <summary>
@@ -265,7 +278,9 @@ namespace TSTerrainGenerator.UI
 
             if (_currentResult != null && _mapCanvas != null)
             {
-                Texture2D displayTex = _sharedTexture ?? RenderOwnedPreviewTexture(_currentResult, _previewMode);
+                Texture2D displayTex = _sharedTexture != null
+                    ? _sharedTexture
+                    : RenderOwnedPreviewTexture(_currentResult, _previewMode);
                 _mapCanvas.SetTexture(displayTex, _currentResult.Width2x2, _currentResult.Depth2x2);
             }
 
@@ -479,7 +494,7 @@ namespace TSTerrainGenerator.UI
                 false,
                 TextAlignmentOptions.Center,
                 "ResetViewBtn");
-            UiFactory.FixSize(resetViewBtn.GameObject, 68f, 24f);
+            UiFactory.FixSize(resetViewBtn.GameObject, 60f, 24f);
 
             CreateToolbarSeparator(barRt);
 
@@ -494,7 +509,7 @@ namespace TSTerrainGenerator.UI
                 true,
                 TextAlignmentOptions.Center,
                 "ModeReliefBtn");
-            UiFactory.FixSize(_prevModeReliefBtn.GameObject, 96f, 24f);
+            UiFactory.FixSize(_prevModeReliefBtn.GameObject, 86f, 24f);
 
             _prevModeHeightBtn = UiFactory.CreateButton(
                 barRt,
@@ -536,7 +551,7 @@ namespace TSTerrainGenerator.UI
                 true,
                 TextAlignmentOptions.Center,
                 "TogglePropsPreviewBtn");
-            UiFactory.FixSize(_showPropsPreviewBtn.GameObject, 72f, 24f);
+            UiFactory.FixSize(_showPropsPreviewBtn.GameObject, 66f, 24f);
 
             CreateToolbarSeparator(barRt);
 
@@ -581,7 +596,7 @@ namespace TSTerrainGenerator.UI
                 TextAlignmentOptions.Center,
                 "EditorLangSwitchBtn");
             UiFactory.AddBorder(langSwitchBtn.GameObject, UiTheme.BorderGold, 1f);
-            UiFactory.FixSize(langSwitchBtn.GameObject, 70f, 24f);
+            UiFactory.FixSize(langSwitchBtn.GameObject, 64f, 24f);
 
             // Close button
             var closeBtn = UiFactory.CreateButton(
@@ -1392,6 +1407,13 @@ namespace TSTerrainGenerator.UI
             if (_paintOverlay == null || _settings == null || _activeTool == PaintToolMode.None)
                 return;
 
+            // If panel resized the grid during debounce, flush rebuild first so base height & overlay dimensions match
+            if (_currentResult != null &&
+                (_currentResult.Width2x2 != _settings.GridWidth2x2 || _currentResult.Depth2x2 != _settings.GridDepth2x2))
+            {
+                TriggerOverlayRebuildNow();
+            }
+
             _paintOverlay.EnsureSize(_settings.GridWidth2x2, _settings.GridDepth2x2);
 
             bool autoEnabledSetting = false;
@@ -1434,7 +1456,8 @@ namespace TSTerrainGenerator.UI
                 }
             }
 
-            _paintOverlay.PushUndoSnapshot();
+            _paintOverlay.BeginUndoStroke();
+            _strokeChangedAnyCell = false;
 
             float[,] baseHeight = _currentResult != null ? _currentResult.BaseNormalizedHeightGrid : null;
             bool changed = _paintOverlay.ApplyBrush(
@@ -1450,6 +1473,9 @@ namespace TSTerrainGenerator.UI
                 _lakeTargetStep,
                 _selectedPropCategory);
 
+            if (changed)
+                _strokeChangedAnyCell = true;
+
             if (autoEnabledSetting)
             {
                 SyncSettingsUI();
@@ -1461,11 +1487,8 @@ namespace TSTerrainGenerator.UI
             }
             else if (changed)
             {
-                RequestOverlayRebuild(immediate: true);
-            }
-            else
-            {
-                SyncOverlayButtonsAndSummary();
+                int cellCount = _settings.GridWidth2x2 * _settings.GridDepth2x2;
+                RequestOverlayRebuild(immediate: cellCount <= 4096);
             }
         }
 
@@ -1493,13 +1516,17 @@ namespace TSTerrainGenerator.UI
 
             if (changed)
             {
+                _strokeChangedAnyCell = true;
                 int cellCount = _settings.GridWidth2x2 * _settings.GridDepth2x2;
-                RequestOverlayRebuild(immediate: cellCount <= 4096);
+                RequestOverlayRebuild(immediate: cellCount <= 1024);
             }
         }
 
         private void HandleStrokeEnd()
         {
+            _paintOverlay?.CommitUndoStroke(_strokeChangedAnyCell);
+            _strokeChangedAnyCell = false;
+
             if (_rebuildDirty)
             {
                 _rebuildDirty = false;
@@ -1623,7 +1650,6 @@ namespace TSTerrainGenerator.UI
             if (_onGenerateOnBoardRequested != null)
             {
                 _onGenerateOnBoardRequested.Invoke();
-                SetStatus(Loc.Tr("Terrain generation sent to TaleSpire board.", "Запрос генерации отправлен на доску TaleSpire."), UiTheme.Emerald);
                 return;
             }
 
@@ -1659,15 +1685,16 @@ namespace TSTerrainGenerator.UI
             {
                 _rebuildDirty = false;
                 TriggerOverlayRebuildNow();
+                _nextRebuildTime = Time.unscaledTime + 0.045f;
             }
             else
             {
                 _rebuildDirty = true;
                 if (Time.unscaledTime >= _nextRebuildTime)
                 {
-                    _nextRebuildTime = Time.unscaledTime + 0.045f;
                     _rebuildDirty = false;
                     TriggerOverlayRebuildNow();
+                    _nextRebuildTime = Time.unscaledTime + 0.045f;
                 }
             }
         }
@@ -1715,8 +1742,14 @@ namespace TSTerrainGenerator.UI
                 };
             }
 
-            RgbColor[] rgb = result.RenderPreviewPixels(mode);
-            var cols = new Color32[rgb.Length];
+            int pixelCount = w * d;
+            if (_ownedRgbBuffer == null || _ownedRgbBuffer.Length != pixelCount)
+                _ownedRgbBuffer = new RgbColor[pixelCount];
+            if (_ownedColorBuffer == null || _ownedColorBuffer.Length != pixelCount)
+                _ownedColorBuffer = new Color32[pixelCount];
+
+            RgbColor[] rgb = result.RenderPreviewPixels(mode, _ownedRgbBuffer);
+            Color32[] cols = _ownedColorBuffer;
             for (int i = 0; i < rgb.Length; i++)
             {
                 RgbColor c = rgb[i];
@@ -1917,11 +1950,9 @@ namespace TSTerrainGenerator.UI
             bool hasP = _paintOverlay != null && _paintOverlay.HasPropEdits;
             bool hasAny = _paintOverlay != null && _paintOverlay.HasAnyEdits;
 
-            int hCnt = hasH ? _paintOverlay.GetModifiedHeightCellCount() : 0;
-            int bCnt = hasB ? _paintOverlay.GetBiomeOverrideCellCount() : 0;
-            int wCnt = hasW ? _paintOverlay.GetPaintedWaterCellCount() : 0;
-            int rCnt = hasR ? _paintOverlay.GetPaintedRoadCellCount() : 0;
-            int pCnt = hasP ? _paintOverlay.GetPaintedPropCellCount() : 0;
+            int hCnt = 0, bCnt = 0, wCnt = 0, rCnt = 0, pCnt = 0;
+            if (hasAny)
+                _paintOverlay.GetLayerEditCounts(out hCnt, out bCnt, out wCnt, out rCnt, out pCnt);
 
             SetButtonInteractable(_undoBtn, canUndo, UiTheme.BtnDefault);
             SetButtonInteractable(_redoBtn, canRedo, UiTheme.BtnDefault);
@@ -1989,17 +2020,13 @@ namespace TSTerrainGenerator.UI
             {
                 if (_currentResult != null)
                 {
-                    _cursorInfoLabel.text = Loc.Tr(
-                        $"Map {_currentResult.Width2x2}×{_currentResult.Depth2x2} ({_currentResult.WorldWidthUnits:0}×{_currentResult.WorldDepthUnits:0} u.) | " +
-                        $"Water: {_currentResult.WaterCellCount} | Roads: {_currentResult.RoadCellCount} | " +
-                        $"Props: {_currentResult.TotalPropCount} | Zoom: {zoomPct}%",
-                        $"Карта {_currentResult.Width2x2}×{_currentResult.Depth2x2} ({_currentResult.WorldWidthUnits:0}×{_currentResult.WorldDepthUnits:0} ед.) | " +
-                        $"Вода: {_currentResult.WaterCellCount} | Дор: {_currentResult.RoadCellCount} | " +
-                        $"Детали: {_currentResult.TotalPropCount} | Зум: {zoomPct}%");
+                    _cursorInfoLabel.text = Loc.IsEn
+                        ? $"Map {_currentResult.Width2x2}×{_currentResult.Depth2x2} ({_currentResult.WorldWidthUnits:0}×{_currentResult.WorldDepthUnits:0} u.) | Water: {_currentResult.WaterCellCount} | Roads: {_currentResult.RoadCellCount} | Props: {_currentResult.TotalPropCount} | Zoom: {zoomPct}%"
+                        : $"Карта {_currentResult.Width2x2}×{_currentResult.Depth2x2} ({_currentResult.WorldWidthUnits:0}×{_currentResult.WorldDepthUnits:0} ед.) | Вода: {_currentResult.WaterCellCount} | Дор: {_currentResult.RoadCellCount} | Детали: {_currentResult.TotalPropCount} | Зум: {zoomPct}%";
                 }
                 else
                 {
-                    _cursorInfoLabel.text = Loc.Tr($"Zoom: {zoomPct}%", $"Зум: {zoomPct}%");
+                    _cursorInfoLabel.text = Loc.IsEn ? $"Zoom: {zoomPct}%" : $"Зум: {zoomPct}%";
                 }
                 return;
             }
@@ -2015,14 +2042,14 @@ namespace TSTerrainGenerator.UI
                     ? TerrainPaintOverlay.GetWaterBodyKindNameRu(cell.WaterKind)
                     : (cell.IsManualWater ? Loc.Tr("Water (manual)", "Вода (ручн.)") : Loc.Tr("Water", "Вода"));
                 surfaceText = cell.WaterDepthSteps > 0
-                    ? Loc.Tr($"{kindName} (bed −{cell.WaterDepthSteps} sl.)", $"{kindName} (дно −{cell.WaterDepthSteps} сл.)")
+                    ? (Loc.IsEn ? $"{kindName} (bed −{cell.WaterDepthSteps} sl.)" : $"{kindName} (дно −{cell.WaterDepthSteps} сл.)")
                     : kindName;
             }
             else
             {
                 string biomeName = BiomeCatalog.GetBiome(cell.ResolvedBiome).ShortNameRu;
                 surfaceText = cell.IsShoreline
-                    ? Loc.Tr($"{biomeName} (shore)", $"{biomeName} (берег)")
+                    ? (Loc.IsEn ? $"{biomeName} (shore)" : $"{biomeName} (берег)")
                     : biomeName;
             }
 
@@ -2031,8 +2058,8 @@ namespace TSTerrainGenerator.UI
             {
                 string matName = RoadCatalog.GetRoadMaterialShortNameRu(cell.RoadMaterial);
                 roadSegment = cell.IsManualRoad
-                    ? Loc.Tr($" | Road (manual, {matName})", $" | Дорога (ручн., {matName})")
-                    : Loc.Tr($" | Road (auto, {matName})", $" | Дорога (авто, {matName})");
+                    ? (Loc.IsEn ? $" | Road (manual, {matName})" : $" | Дорога (ручн., {matName})")
+                    : (Loc.IsEn ? $" | Road (auto, {matName})" : $" | Дорога (авто, {matName})");
             }
             else if (cell.IsRoadShoulder)
             {
@@ -2043,9 +2070,9 @@ namespace TSTerrainGenerator.UI
                 ? _currentResult.CellPropCount[gx, gz]
                 : 0;
 
-            _cursorInfoLabel.text = Loc.Tr(
-                $"X:{worldX} Z:{worldZ} (2×2: {gx},{gz}) | Hgt: {cell.WorldY:0.0} ({cell.ElevationStep} sl.) | {surfaceText}{roadSegment} | Props: {cellProps} | Zoom: {zoomPct}%",
-                $"X:{worldX} Z:{worldZ} (2×2: {gx},{gz}) | Выс: {cell.WorldY:0.0} ({cell.ElevationStep} сл.) | {surfaceText}{roadSegment} | Детали: {cellProps} | Зум: {zoomPct}%");
+            _cursorInfoLabel.text = Loc.IsEn
+                ? $"X:{worldX} Z:{worldZ} (2×2: {gx},{gz}) | Hgt: {cell.WorldY:0.0} ({cell.ElevationStep} sl.) | {surfaceText}{roadSegment} | Props: {cellProps} | Zoom: {zoomPct}%"
+                : $"X:{worldX} Z:{worldZ} (2×2: {gx},{gz}) | Выс: {cell.WorldY:0.0} ({cell.ElevationStep} сл.) | {surfaceText}{roadSegment} | Детали: {cellProps} | Зум: {zoomPct}%";
         }
 
         private void UpdateBoardStatusIfIdle()
@@ -2107,14 +2134,21 @@ namespace TSTerrainGenerator.UI
 
         private static bool IsAnyInputFocused()
         {
+            if (InputFieldManager.IsInputFieldActive())
+                return true;
+
             try
             {
                 var current = EventSystem.current?.currentSelectedGameObject;
-                if (current != null &&
-                    (current.GetComponent<TMP_InputField>() != null ||
-                     current.GetComponent<InputField>() != null))
+                if (current != null)
                 {
-                    return true;
+                    var tmpInput = current.GetComponent<TMP_InputField>();
+                    if (tmpInput != null && tmpInput.isFocused)
+                        return true;
+
+                    var legacyInput = current.GetComponent<InputField>();
+                    if (legacyInput != null && legacyInput.isFocused)
+                        return true;
                 }
             }
             catch

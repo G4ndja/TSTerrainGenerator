@@ -877,20 +877,27 @@ namespace TSTerrainGenerator.Core
                 })
         };
 
-        private static readonly Dictionary<BiomeId, BiomeDefinition> ById;
+        private static readonly BiomeDefinition[] ByIdArray;
 
         static BiomeCatalog()
         {
-            ById = new Dictionary<BiomeId, BiomeDefinition>(AllBiomeDefs.Length);
+            ByIdArray = new BiomeDefinition[BiomeCount];
             for (int i = 0; i < AllBiomeDefs.Length; i++)
-                ById[AllBiomeDefs[i].Id] = AllBiomeDefs[i];
+            {
+                int idx = (int)AllBiomeDefs[i].Id;
+                if ((uint)idx < (uint)ByIdArray.Length)
+                    ByIdArray[idx] = AllBiomeDefs[i];
+            }
         }
 
         public static IReadOnlyList<BiomeDefinition> AllBiomes => AllBiomeDefs;
 
         public static BiomeDefinition GetBiome(BiomeId id)
         {
-            return ById.TryGetValue(id, out var def) ? def : AllBiomeDefs[0];
+            int idx = (int)id;
+            return (uint)idx < (uint)ByIdArray.Length && ByIdArray[idx] != null
+                ? ByIdArray[idx]
+                : AllBiomeDefs[0];
         }
 
         /// <summary>
@@ -910,7 +917,9 @@ namespace TSTerrainGenerator.Core
 
             float e = PerlinNoise2D.Clamp01(elevationNorm01);
             float totalWeight = 0f;
-            float[] effectiveWeights = new float[tiles.Count];
+            Span<float> effectiveWeights = tiles.Count <= 16
+                ? stackalloc float[tiles.Count]
+                : new float[tiles.Count];
 
             for (int i = 0; i < tiles.Count; i++)
             {
