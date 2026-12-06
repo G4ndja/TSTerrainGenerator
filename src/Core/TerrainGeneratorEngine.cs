@@ -387,6 +387,7 @@ namespace TSTerrainGenerator.Core
             var biomeMoistureNoise = new PerlinNoise2D(settings.Seed ^ 0x14057B7E);
             var tileMicroNoise = new PerlinNoise2D(settings.Seed ^ 0x7F4A7C15);
             var shoreTileNoise = new PerlinNoise2D(settings.Seed ^ 0x6A2D95E1);
+            var desertPatchNoise = new PerlinNoise2D(settings.Seed ^ 0x5D17A429);
 
             var combinedHeight = new float[w, d];
             var stepFloat = new float[w, d];
@@ -655,7 +656,7 @@ namespace TSTerrainGenerator.Core
                             float underNormH = settings.MaxElevationSteps > 0
                                 ? PerlinNoise2D.Clamp01(bridgeUnderGroundStep / (float)settings.MaxElevationSteps)
                                 : 0f;
-                            underBridgeGroundTile = candUnderShore ?? BiomeCatalog.SelectTileForBiome(resolvedBiome, underNormH, micro01);
+                            underBridgeGroundTile = candUnderShore ?? SelectSurfaceTileForBiome(resolvedBiome, underNormH, micro01, desertPatchNoise, gx, gz);
                             underBridgeGroundRotCode = settings.RandomizeTileRotation
                                 ? PerlinNoise2D.HashRotation90Code(settings.Seed, gx, gz, 23)
                                 : (byte)0;
@@ -718,7 +719,7 @@ namespace TSTerrainGenerator.Core
                         }
                         else
                         {
-                            topTile = BiomeCatalog.SelectTileForBiome(resolvedBiome, effectiveNormHeight, micro01);
+                            topTile = SelectSurfaceTileForBiome(resolvedBiome, effectiveNormHeight, micro01, desertPatchNoise, gx, gz);
                         }
 
                         rotCode = settings.RandomizeTileRotation
@@ -794,6 +795,10 @@ namespace TSTerrainGenerator.Core
 
             result.MinElevationStep = minStep == int.MaxValue ? 0 : minStep;
             result.MaxElevationStep = maxStep == int.MinValue ? 0 : maxStep;
+
+            // Keep Desert Ground Dry 01 strictly in cohesive multi-tile islands (prune tiny 1..4-cell specks back into sand)
+            if (result.BiomeCellCounts.TryGetValue(BiomeId.Desert, out int desertCells) && desertCells > 0)
+                CleanupSmallDesertDrySpecks(result, w, d);
 
             // Prune tiny 1-2 cell orphan Stream/River stubs that were paved over along their length by a road
             if (hasRoads && result.WaterCellCount > 0)
@@ -1509,6 +1514,104 @@ namespace TSTerrainGenerator.Core
                     {
                         float blendOut = PerlinNoise2D.SmoothStep(1.0f, 4.6f, bDist);
                         adjustedStepFloat[gx, gz] = maxGentleBank + (curH - maxGentleBank) * blendOut;
+                    }
+                }
+            }
+        }
+
+        private static SurfaceTile2x2Def SelectSurfaceTileForBiome(
+            BiomeId biome,
+            float elevationNorm01,
+            float micro01,
+            PerlinNoise2D desertPatchNoise,
+            int gx,
+            int gz)
+        {
+            if (biome == BiomeId.Desert)
+            {
+                float dryPatch01 = desertPatchNoise.SampleWarpedFbm01(
+                    gx + 19.3f,
+                    gz + 63.7f,
+                    13.5f,
+                    2,
+                    0.45f,
+                    2.0f,
+                    0.42f);
+                return BiomeCatalog.SelectDesertTile(elevationNorm01, dryPatch01);
+            }
+
+            return BiomeCatalog.SelectTileForBiome(biome, elevationNorm01, micro01);
+        }
+
+        private static void CleanupSmallDesertDrySpecks(TerrainGenerationResult result, int w, int d)
+        {
+            var desertTiles = BiomeCatalog.GetBiome(BiomeId.Desert).Tiles;
+            if (desertTiles == null || desertTiles.Count < 2)
+                return;
+
+            SurfaceTile2x2Def sandTile = desertTiles[0];
+            string dryGuid = BiomeCatalog.ShoreSandDamp.Guid; // Desert Ground Dry 01
+            string sandstoneGuid = desertTiles.Count > 2 ? desertTiles[2].Guid : null;
+
+            var visited = new bool[w, d];
+            var queue = new Queue<(int x, int z)>(32);
+            var comp = new List<(int x, int z)>(32);
+            int[] dx4 = { 0, 1, 0, -1 };
+            int[] dz4 = { 1, 0, -1, 0 };
+
+            for (int gz = 0; gz < d; gz++)
+            {
+                for (int gx = 0; gx < w; gx++)
+                {
+                    if (visited[gx, gz])
+                        continue;
+
+                    ref TerrainCell2x2 start = ref result.Cells[gx, gz];
+                    if (start.ResolvedBiome != BiomeId.Desert || start.IsWater || start.IsRoad || start.TopTile == null)
+                        continue;
+
+                    string targetGuid = start.TopTile.Guid;
+                    bool isDry = string.Equals(targetGuid, dryGuid, StringComparison.OrdinalIgnoreCase);
+                    bool isSandstone = !isDry && sandstoneGuid != null &&
+                                       string.Equals(targetGuid, sandstoneGuid, StringComparison.OrdinalIgnoreCase);
+                    if (!isDry && !isSandstone)
+                        continue;
+
+                    int minIslandCells = isDry ? 5 : 3;
+                    comp.Clear();
+                    visited[gx, gz] = true;
+                    queue.Enqueue((gx, gz));
+
+                    while (queue.Count > 0)
+                    {
+                        var cur = queue.Dequeue();
+                        comp.Add(cur);
+
+                        for (int dir = 0; dir < 4; dir++)
+                        {
+                            int nx = cur.x + dx4[dir];
+                            int nz = cur.z + dz4[dir];
+                            if ((uint)nx >= (uint)w || (uint)nz >= (uint)d || visited[nx, nz])
+                                continue;
+
+                            ref TerrainCell2x2 nb = ref result.Cells[nx, nz];
+                            if (nb.ResolvedBiome != BiomeId.Desert || nb.IsWater || nb.IsRoad || nb.TopTile == null)
+                                continue;
+                            if (!string.Equals(nb.TopTile.Guid, targetGuid, StringComparison.OrdinalIgnoreCase))
+                                continue;
+
+                            visited[nx, nz] = true;
+                            queue.Enqueue((nx, nz));
+                        }
+                    }
+
+                    if (comp.Count < minIslandCells)
+                    {
+                        for (int i = 0; i < comp.Count; i++)
+                        {
+                            var pt = comp[i];
+                            result.Cells[pt.x, pt.z].TopTile = sandTile;
+                        }
                     }
                 }
             }

@@ -538,10 +538,10 @@ namespace TSTerrainGenerator.Core
                 BiomeId.Desert,
                 "Desert & Dunes",
                 "Desert",
-                "Wind-swept sand dunes, parched desert earth, and weathered sandstone (2x2).",
+                "Vast wind-swept golden sand dunes with rare dry-earth hardpan pockets and high sandstone crests (2x2).",
                 "Пустыня и Барханы",
                 "Пустыня",
-                "Песчаные дюны, потрескавшаяся сухая земля и выветренный песчаник (2x2).",
+                "Бескрайние золотые песчаные барханы, редкие островки потрескавшейся сухой земли и песчаник на вершинах (2x2).",
                 new RgbColor(216, 174, 96),
                 idealTemperature: 0.90f,
                 idealMoisture: 0.12f,
@@ -554,38 +554,28 @@ namespace TSTerrainGenerator.Core
                         "Desert Sand (2x2)",
                         "Песок пустыни (2x2)",
                         BiomeId.Desert,
-                        weight: 0.48f,
+                        weight: 0.84f,
                         minElevationNorm: 0.0f,
                         maxElevationNorm: 1.0f,
                         new RgbColor(222, 182, 102)),
                     new SurfaceTile2x2Def(
                         "f4fbf14e-df4d-4442-9dc6-c230e83ca495",
                         "Desert Ground Dry 01",
-                        "Dry Desert Soil (2x2)",
-                        "Сухая пустынная почва (2x2)",
-                        BiomeId.Desert,
-                        weight: 0.32f,
-                        minElevationNorm: 0.0f,
-                        maxElevationNorm: 0.90f,
-                        new RgbColor(204, 158, 86)),
-                    new SurfaceTile2x2Def(
-                        "9536a8fb-ab44-4b73-a430-6d17fd6316d4",
-                        "Desert floor 02",
-                        "Hardpan Sandstone (2x2)",
-                        "Плотный песчаник (2x2)",
+                        "Dry Desert Hardpan (2x2)",
+                        "Островки сухой земли (2x2)",
                         BiomeId.Desert,
                         weight: 0.12f,
-                        minElevationNorm: 0.35f,
-                        maxElevationNorm: 1.0f,
-                        new RgbColor(192, 146, 80)),
+                        minElevationNorm: 0.0f,
+                        maxElevationNorm: 0.72f,
+                        new RgbColor(204, 158, 86)),
                     new SurfaceTile2x2Def(
                         "ed6a96ab-857f-4ea2-ae2c-490f0da92533",
                         "Desert stone floor 02",
                         "Rocky Sandstone (2x2)",
                         "Каменистый песчаник (2x2)",
                         BiomeId.Desert,
-                        weight: 0.08f,
-                        minElevationNorm: 0.55f,
+                        weight: 0.04f,
+                        minElevationNorm: 0.72f,
                         maxElevationNorm: 1.0f,
                         new RgbColor(178, 134, 76))
                 }),
@@ -901,6 +891,33 @@ namespace TSTerrainGenerator.Core
         }
 
         /// <summary>
+        /// Selects a 2x2 surface tile specifically for Desert using a smooth low-frequency patch field
+        /// so golden sand dominates (~85-90%) and cracked dry earth appears ONLY as cohesive islands/pans,
+        /// never speckled into sand!
+        /// </summary>
+        public static SurfaceTile2x2Def SelectDesertTile(float elevationNorm01, float dryPatchField01)
+        {
+            var desert = GetBiome(BiomeId.Desert);
+            var tiles = desert.Tiles;
+            SurfaceTile2x2Def sandTile = tiles[0]; // Desert Ground 01
+            SurfaceTile2x2Def dryEarthTile = tiles.Count > 1 ? tiles[1] : sandTile; // Desert Ground Dry 01
+            SurfaceTile2x2Def sandstoneTile = tiles.Count > 2 ? tiles[2] : sandTile; // Desert stone floor 02
+
+            float e = PerlinNoise2D.Clamp01(elevationNorm01);
+
+            // Rare cohesive weathered sandstone caps on the highest desert mesa ridges
+            if (e >= 0.78f && dryPatchField01 <= 0.32f)
+                return sandstoneTile;
+
+            // Cohesive low-to-mid-elevation dry cracked earth pans/islands (never speckled into dunes)
+            float dryThreshold = 0.655f + e * 0.085f;
+            if (e <= 0.72f && dryPatchField01 >= dryThreshold)
+                return dryEarthTile;
+
+            return sandTile;
+        }
+
+        /// <summary>
         /// Selects a 2x2 surface tile from a biome based on local normalized elevation and micro-variation noise.
         /// </summary>
         public static SurfaceTile2x2Def SelectTileForBiome(
@@ -1050,17 +1067,25 @@ namespace TSTerrainGenerator.Core
                 }
 
                 // Temperate / Tropical / Arid Sea Beach:
-                // 1) Wet swash & foreshore (seaProgress < 0.24): damp golden-brown sand & wave-washed pebbles
+                // 1) Wet swash & foreshore (seaProgress < 0.24): damp sand & pebbles (Desert stays mostly clean sand)
                 if (seaProgress < 0.24f)
+                {
+                    if (biomeId == BiomeId.Desert)
+                        return patchNoise01 > 0.68f ? ShoreSandDamp : ShoreSandSoft;
                     return microNoise01 < 0.68f ? ShoreSandDamp : (microNoise01 < 0.88f ? ShoreSandSoft : ShoreGravelPebble);
+                }
 
-                // 2) Wide dry sandy beach (0.24 .. 0.72): bright soft sand with occasional shell/gravel pockets
+                // 2) Wide dry sandy beach (0.24 .. 0.72): bright soft sand (pure sand on Desert coast!)
                 if (seaProgress < 0.72f)
+                {
+                    if (biomeId == BiomeId.Desert)
+                        return ShoreSandSoft;
                     return microNoise01 < 0.82f ? ShoreSandSoft : ShoreSandDamp;
+                }
 
-                // 3) Backshore coastal dunes (0.72 .. 1.0): sand transitioning into sparse dune grass / dry earth
+                // 3) Backshore coastal dunes (0.72 .. 1.0): sand transitioning into sparse dune grass
                 if (biomeId == BiomeId.Desert)
-                    return microNoise01 < 0.70f ? ShoreSandSoft : ShoreSandDamp;
+                    return ShoreSandSoft;
                 return microNoise01 < 0.45f ? ShoreSandSoft : (microNoise01 < 0.78f ? ShoreSparseGrass : ShoreSandDamp);
             }
 
@@ -1167,10 +1192,10 @@ namespace TSTerrainGenerator.Core
                     return microNoise01 < 0.55f ? ShorePuddleEdge : ShoreWetMudMoss;
 
                 case BiomeId.Desert:
-                    // Oasis damp dark soil & lush oasis mud pocket right along water
+                    // Oasis rim right along water, transitioning immediately into clean golden desert sand
                     if (isImmediateEdge && isFlushLittoral)
-                        return microNoise01 < 0.36f ? ShoreWetMudMoss : (microNoise01 < 0.72f ? ShoreDampEarth : ShoreSandDamp);
-                    return microNoise01 < 0.60f ? ShoreSandDamp : ShoreSandSoft;
+                        return microNoise01 < 0.34f ? ShoreWetMudMoss : (microNoise01 < 0.68f ? ShoreDampEarth : ShoreSandSoft);
+                    return patchNoise01 > 0.74f ? ShoreSandDamp : ShoreSandSoft;
 
                 case BiomeId.Snow:
                     if (isImmediateEdge)
